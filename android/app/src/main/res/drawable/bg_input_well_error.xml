@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/akun_tint_urgent" />
+    <stroke android:width="@dimen/hairline" android:color="@color/akun_status_urgent" />
+    <corners android:radius="@dimen/radius_control" />
+</shape>

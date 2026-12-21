@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/akun_paper"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/space_lg"
+        android:paddingTop="@dimen/space_lg"
+        android:paddingEnd="@dimen/space_lg"
+        android:paddingBottom="@dimen/space_lg">
+
+        <!-- Centered Hero Crest + Brand -->
+        <id.pribadi.akun.ui.components.SquircleIconBadgeView
+            android:id="@+id/badgeLockHero"
+            android:layout_width="@dimen/badge_size_hero"
+            android:layout_height="@dimen/badge_size_hero"
+            app:badgeIcon="@drawable/ic_shield_lock"
+            app:badgeTone="solid_accent" />
+
+        <TextView
+            android:id="@+id/txtLockBrand"
+            style="@style/Akun.Text.LargeTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_md"
+            android:gravity="center"
+            android:text="@string/app_name" />
+
+        <TextView
+            android:id="@+id/txtLockSubtitle"
+            style="@style/Akun.Text.Subhead"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_2xs"
+            android:gravity="center"
+            android:text="@string/subtitle_local_vault" />
+
+        <!-- Optional Contextual Notice Banner (pending PC updates or invalidated biometrics) -->
+        <LinearLayout
+            android:id="@+id/lockContextBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_md"
+            android:background="@drawable/bg_button_tinted"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="@dimen/space_sm"
+            android:visibility="gone">
+
+            <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                android:id="@+id/badgeLockNotice"
+                android:layout_width="@dimen/badge_size_sm"
+                android:layout_height="@dimen/badge_size_sm"
+                app:badgeIcon="@drawable/ic_alert"
+                app:badgeTone="solid_accent" />
+
+            <TextView
+                android:id="@+id/txtLockContextBanner"
+                style="@style/Akun.Text.Meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_sm"
+                android:layout_weight="1"
+                android:textColor="@color/akun_ink" />
+        </LinearLayout>
+
+        <!-- Inset Grouped Authentication Card (20dp radius) -->
+        <LinearLayout
+            android:id="@+id/lockAuthCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_lg"
+            android:background="@drawable/bg_lock_hero_card"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView
+                style="@style/Akun.Text.Meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/editPassphrase"
+                android:text="@string/label_master_passphrase" />
+
+            <!-- Recessed Passphrase Well with Embedded Trailing Eye Toggle -->
+            <LinearLayout
+                android:id="@+id/lockPassWell"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/input_height"
+                android:layout_marginTop="@dimen/space_xs"
+                android:addStatesFromChildren="true"
+                android:background="@drawable/bg_input_well"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/editPassphrase"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:autofillHints="password"
+                    android:background="@color/akun_transparent"
+                    android:fontFamily="sans-serif"
+                    android:hint="@string/hint_enter_passphrase"
+                    android:imeOptions="actionDone"
+                    android:inputType="textPassword"
+                    android:maxLines="1"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="@dimen/space_2xs"
+                    android:textColor="@color/akun_ink"
+                    android:textColorHint="@color/akun_placeholder"
+                    android:textSize="@dimen/text_input" />
+
+                <ImageButton
+                    android:id="@+id/btnTogglePassVisibility"
+                    android:layout_width="@dimen/touch_target_min"
+                    android:layout_height="@dimen/touch_target_min"
+                    android:background="@drawable/bg_text_action"
+                    android:contentDescription="@string/cd_toggle_passphrase_visibility"
+                    android:scaleType="center"
+                    android:src="@drawable/ic_eye" />
+            </LinearLayout>
+
+            <!-- Confirm Passphrase (visible ONLY during first-run Create Vault) -->
+            <LinearLayout
+                android:id="@+id/confirmPassContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    style="@style/Akun.Text.Meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/editConfirmPassphrase"
+                    android:text="@string/label_confirm_passphrase" />
+
+                <EditText
+                    android:id="@+id/editConfirmPassphrase"
+                    style="@style/Akun.Input"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/input_height"
+                    android:layout_marginTop="@dimen/space_xs"
+                    android:autofillHints="password"
+                    android:hint="@string/hint_create_passphrase"
+                    android:imeOptions="actionDone"
+                    android:inputType="textPassword"
+                    android:maxLines="1" />
+            </LinearLayout>
+
+            <!-- Reserved 1lh error slot (Hallmark Finish F14: tightened rhythm, zero jump) -->
+            <TextView
+                android:id="@+id/txtLockError"
+                style="@style/Akun.Text.Meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:accessibilityLiveRegion="polite"
+                android:minHeight="@dimen/error_slot_min_height"
+                android:textColor="@color/akun_status_urgent" />
+
+            <!-- Single primary filled CTA -->
+            <Button
+                android:id="@+id/btnLockPrimary"
+                style="@style/Akun.Button.Primary"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/primary_cta_height"
+                android:layout_marginTop="@dimen/space_xs"
+                android:text="@string/action_unlock" />
+
+            <!-- Conditional Biometrics Tinted CTA with Leading Biometric Icon -->
+            <LinearLayout
+                android:id="@+id/btnUseBiometrics"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/touch_target_min"
+                android:layout_marginTop="@dimen/space_sm"
+                android:background="@drawable/bg_button_tinted"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingEnd="@dimen/space_md"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_biometric" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="@string/action_use_biometrics"
+                    android:textColor="@color/akun_accent"
+                    android:textSize="16sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Quiet footer -->
+        <TextView
+            style="@style/Akun.Text.Meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_lg"
+            android:gravity="center"
+            android:text="@string/footer_local_encrypted"
+            android:textSize="@dimen/text_caption" />
+    </LinearLayout>
+</ScrollView>

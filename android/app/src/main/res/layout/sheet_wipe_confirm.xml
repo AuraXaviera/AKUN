@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Warning Card -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:gravity="top"
+        android:orientation="horizontal"
+        android:padding="@dimen/space_md">
+
+        <id.pribadi.akun.ui.components.SquircleIconBadgeView
+            android:layout_width="@dimen/badge_size_md"
+            android:layout_height="@dimen/badge_size_md"
+            app:badgeIcon="@drawable/ic_trash"
+            app:badgeTone="urgent" />
+
+        <TextView
+            style="@style/Akun.Text.Subhead"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_sm"
+            android:layout_weight="1"
+            android:text="@string/wipe_confirm_message"
+            android:textColor="@color/akun_ink" />
+    </LinearLayout>
+
+    <TextView
+        style="@style/Akun.Text.GroupHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:labelFor="@+id/editWipeConfirm"
+        android:text="@string/label_wipe_confirmation" />
+
+    <EditText
+        android:id="@+id/editWipeConfirm"
+        style="@style/Akun.Input"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/input_height"
+        android:hint="@string/hint_type_wipe"
+        android:imeOptions="actionDone"
+        android:inputType="textCapCharacters"
+        android:maxLines="1" />
+
+    <TextView
+        android:id="@+id/txtWipeError"
+        style="@style/Akun.Text.Meta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_xs"
+        android:accessibilityLiveRegion="polite"
+        android:minHeight="@dimen/error_slot_min_height"
+        android:textColor="@color/akun_status_urgent" />
+
+    <Button
+        android:id="@+id/btnConfirmWipe"
+        style="@style/Akun.Button.DestructiveTinted"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/primary_cta_height"
+        android:layout_marginTop="@dimen/space_xs"
+        android:text="@string/action_wipe" />
+</LinearLayout>

@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Record Type Sliding Segmented Control (elevatedSurface=true for crisp Dark sheet depth) -->
+    <TextView
+        style="@style/Akun.Text.GroupHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/label_record_type" />
+
+    <id.pribadi.akun.ui.components.IosSegmentedControl
+        android:id="@+id/editorTypeSegment"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        app:elevatedSurface="true"
+        app:scrollable="true" />
+
+    <!-- Group 1: Primary Identity Form Card -->
+    <TextView
+        style="@style/Akun.Text.GroupHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:text="@string/section_details" />
+
+    <LinearLayout
+        android:id="@+id/cardEditorIdentity"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:orientation="vertical">
+
+        <!-- Primary Title / Service / Carrier / Provider -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingTop="@dimen/space_sm"
+            android:paddingBottom="@dimen/space_2xs">
+
+            <TextView
+                android:id="@+id/lblEditorPrimary"
+                style="@style/Akun.Text.Meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/editEditorPrimary"
+                android:paddingStart="@dimen/space_md"
+                android:paddingEnd="@dimen/space_md"
+                android:text="@string/label_service_name" />
+
+            <EditText
+                android:id="@+id/editEditorPrimary"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/input_height"
+                android:hint="@string/hint_service_name"
+                android:inputType="text"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <!-- Secondary Field: Email / Phone / Protocol -->
+        <LinearLayout
+            android:id="@+id/groupEditorSecondary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="@dimen/space_md"
+                android:background="@color/akun_rule_subtle" />
+
+            <TextView
+                android:id="@+id/lblEditorSecondary"
+                style="@style/Akun.Text.Meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/editEditorSecondary"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_md"
+                android:text="@string/label_email_username" />
+
+            <EditText
+                android:id="@+id/editEditorSecondary"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/input_height"
+                android:hint="@string/hint_email_username"
+                android:inputType="textEmailAddress"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <!-- Domain / ICCID / Endpoint -->
+        <LinearLayout
+            android:id="@+id/groupEditorDomain"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="@dimen/space_md"
+                android:background="@color/akun_rule_subtle" />
+
+            <TextView
+                android:id="@+id/lblEditorDomain"
+                style="@style/Akun.Text.Meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:labelFor="@+id/editEditorDomain"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_md"
+                android:text="@string/label_service_domain" />
+
+            <EditText
+                android:id="@+id/editEditorDomain"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/input_height"
+                android:hint="@string/hint_service_domain"
+                android:inputType="textUri"
+                android:maxLines="1" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Group 2: Link & Expiry Form Card (eSIM, VPN, Plans) -->
+    <LinearLayout
+        android:id="@+id/groupEditorLinkAndExpiry"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            style="@style/Akun.Text.GroupHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/section_link_and_expiry" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_sheet_group_container"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/groupEditorLinkedEmail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Akun.Text.Meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/editEditorLinkedEmail"
+                    android:paddingStart="@dimen/space_md"
+                    android:paddingTop="@dimen/space_sm"
+                    android:paddingEnd="@dimen/space_md"
+                    android:text="@string/label_linked_email" />
+
+                <EditText
+                    android:id="@+id/editEditorLinkedEmail"
+                    style="@style/Akun.Input.GroupedRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/input_height"
+                    android:hint="@string/hint_linked_email"
+                    android:inputType="textEmailAddress"
+                    android:maxLines="1" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/groupEditorExpiry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/hairline"
+                    android:layout_marginStart="@dimen/space_md"
+                    android:background="@color/akun_rule_subtle" />
+
+                <TextView
+                    style="@style/Akun.Text.Meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="@dimen/space_md"
+                    android:paddingTop="@dimen/space_sm"
+                    android:paddingEnd="@dimen/space_md"
+                    android:text="@string/label_duration" />
+
+                <id.pribadi.akun.ui.components.IosSegmentedControl
+                    android:id="@+id/editorDurationSegment"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_md"
+                    android:layout_marginTop="@dimen/space_2xs"
+                    android:layout_marginEnd="@dimen/space_md"
+                    android:layout_marginBottom="@dimen/space_2xs"
+                    app:elevatedSurface="true"
+                    app:scrollable="false" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/hairline"
+                    android:layout_marginStart="@dimen/space_md"
+                    android:background="@color/akun_rule_subtle" />
+
+                <TextView
+                    style="@style/Akun.Text.Meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/editEditorExpiryDate"
+                    android:paddingStart="@dimen/space_md"
+                    android:paddingTop="@dimen/space_sm"
+                    android:paddingEnd="@dimen/space_md"
+                    android:text="@string/label_expiry_date" />
+
+                <EditText
+                    android:id="@+id/editEditorExpiryDate"
+                    style="@style/Akun.Input.GroupedRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/input_height"
+                    android:fontFeatureSettings="tnum"
+                    android:hint="@string/hint_expiry_date"
+                    android:inputType="date"
+                    android:maxLines="1" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Group 3: Secret Input Card with Embedded Visibility Toggle (NEVER prepopulated) -->
+    <LinearLayout
+        android:id="@+id/groupEditorSecret"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/lblEditorSecret"
+            style="@style/Akun.Text.GroupHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:labelFor="@+id/editEditorSecret"
+            android:text="@string/label_password" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_sheet_group_container"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/editEditorSecret"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/input_height"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:hint="@string/hint_secret_new_password"
+                android:inputType="textPassword"
+                android:maxLines="1" />
+
+            <ImageButton
+                android:id="@+id/btnToggleEditorSecret"
+                android:layout_width="@dimen/touch_target_min"
+                android:layout_height="@dimen/touch_target_min"
+                android:background="@drawable/bg_text_action"
+                android:contentDescription="@string/cd_toggle_secret_visibility"
+                android:scaleType="center"
+                android:src="@drawable/ic_eye" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Group 4: Notes Card -->
+    <TextView
+        android:id="@+id/lblEditorNotes"
+        style="@style/Akun.Text.GroupHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:labelFor="@+id/editEditorNotes"
+        android:text="@string/section_notes" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:orientation="vertical"
+        android:paddingTop="@dimen/space_xs"
+        android:paddingBottom="@dimen/space_xs">
+
+        <EditText
+            android:id="@+id/editEditorNotes"
+            style="@style/Akun.Input.GroupedRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top|start"
+            android:hint="@string/hint_notes"
+            android:inputType="textMultiLine"
+            android:minLines="3" />
+    </LinearLayout>
+
+    <!-- Reserved 1lh error slot (Hallmark Finish F14) -->
+    <TextView
+        android:id="@+id/txtEditorError"
+        style="@style/Akun.Text.Meta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_xs"
+        android:accessibilityLiveRegion="polite"
+        android:minHeight="@dimen/error_slot_min_height"
+        android:textColor="@color/akun_status_urgent" />
+</LinearLayout>

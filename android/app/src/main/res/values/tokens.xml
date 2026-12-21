@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Upgraded OKLCH Light Palette (H=245 slate-tinted neutrals; zero pure absolutes; WCAG AA verified) -->
+    <color name="akun_paper">#EEF2F6</color>
+    <color name="akun_paper_2">#FAFBFD</color>
+    <color name="akun_paper_3">#E4E9EF</color>
+    <color name="akun_sheet_surface">#EEF2F6</color>
+    <color name="akun_sheet_card">#FAFBFD</color>
+    <color name="akun_sheet_well">#E4E9EF</color>
+    <color name="akun_sheet_segment_thumb">#FAFBFD</color>
+
+    <!-- Ink & Text Hierarchy -->
+    <color name="akun_ink">#11161C</color>
+    <color name="akun_ink_2">#4B525A</color>
+    <color name="akun_muted">#6A717A</color>
+    <color name="akun_placeholder">#525962</color>
+
+    <!-- Structural Hairlines -->
+    <color name="akun_rule">#CFD6DE</color>
+    <color name="akun_rule_subtle">#E1E6EC</color>
+
+    <!-- Accent & Primary Interactive Surfaces -->
+    <color name="akun_accent">#0066CC</color>
+    <color name="akun_accent_ink">#F7FAFD</color>
+    <color name="akun_accent_fill">#0066CC</color>
+    <color name="akun_accent_fill_ink">#F7FAFD</color>
+    <color name="akun_accent_pressed">#0052A8</color>
+    <color name="akun_badge_bg">#C0242B</color>
+    <color name="akun_badge_ink">#F7FAFD</color>
+    <color name="akun_focus_ring">#0062C4</color>
+
+    <!-- Semantic Status Foregrounds -->
+    <color name="akun_status_ok">#0A723A</color>
+    <color name="akun_status_warn">#9A4E00</color>
+    <color name="akun_status_urgent">#C0242B</color>
+
+    <!-- Semantic Tinted Surfaces (Badges, Pills, Tinted CTAs) -->
+    <color name="akun_tint_accent">#E5F0FA</color>
+    <color name="akun_tint_ok">#E3F3EA</color>
+    <color name="akun_tint_warn">#FAF0E2</color>
+    <color name="akun_tint_urgent">#FBE8E9</color>
+    <color name="akun_tint_neutral">#EAEFF4</color>
+
+    <!-- Native-Craft Custom Control Surfaces -->
+    <color name="akun_switch_track_off">#D4DBE2</color>
+    <color name="akun_switch_track_on">#1E8E4B</color>
+    <color name="akun_switch_thumb">#FAFBFD</color>
+    <color name="akun_segment_track">#E4E9EF</color>
+    <color name="akun_segment_thumb">#FAFBFD</color>
+    <color name="akun_row_pressed">#EAEFF5</color>
+
+    <!-- Floating Undo HUD -->
+    <color name="akun_undo_surface">#182028</color>
+    <color name="akun_undo_ink">#F4F7FA</color>
+    <color name="akun_undo_action">#58B0FF</color>
+
+    <!-- Elevation, Scrim & Transparency -->
+    <color name="akun_shadow_soft">#1F11161C</color>
+    <color name="akun_scrim">#5C11161C</color>
+    <color name="akun_transparent">#00EEF2F6</color>
+</resources>

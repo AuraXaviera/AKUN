@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Hallmark Spacing Scale -->
+    <dimen name="space_3xs">2dp</dimen>
+    <dimen name="space_2xs">4dp</dimen>
+    <dimen name="space_xs">8dp</dimen>
+    <dimen name="space_sm">12dp</dimen>
+    <dimen name="space_md">16dp</dimen>
+    <dimen name="space_lg">24dp</dimen>
+    <dimen name="space_xl">40dp</dimen>
+
+    <!-- Apple HIG Concentric Radii -->
+    <dimen name="radius_control">12dp</dimen>
+    <dimen name="radius_code_well">10dp</dimen>
+    <dimen name="radius_group">16dp</dimen>
+    <dimen name="radius_card_lg">20dp</dimen>
+    <dimen name="radius_sheet">24dp</dimen>
+    <dimen name="radius_pill">999dp</dimen>
+    <dimen name="radius_badge_md">10dp</dimen>
+    <dimen name="radius_badge_sm">7dp</dimen>
+    <dimen name="radius_segment_track">11dp</dimen>
+    <dimen name="radius_segment_thumb">8.5dp</dimen>
+
+    <!-- Control Geometry & Hit Targets -->
+    <dimen name="hairline">1dp</dimen>
+    <dimen name="focus_stroke">2dp</dimen>
+    <dimen name="touch_target_min">48dp</dimen>
+    <dimen name="control_visual_height">36dp</dimen>
+    <dimen name="primary_cta_height">50dp</dimen>
+    <dimen name="input_height">48dp</dimen>
+    <dimen name="search_height">42dp</dimen>
+    <dimen name="error_slot_min_height">18dp</dimen>
+    <dimen name="grabber_width">36dp</dimen>
+    <dimen name="grabber_height">5dp</dimen>
+    <dimen name="icon_size_sm">16dp</dimen>
+    <dimen name="icon_size_md">22dp</dimen>
+    <dimen name="icon_size_tab">24dp</dimen>
+    <dimen name="badge_size_sm">28dp</dimen>
+    <dimen name="badge_size_md">36dp</dimen>
+    <dimen name="badge_size_lg">44dp</dimen>
+    <dimen name="badge_size_hero">64dp</dimen>
+    <dimen name="switch_width">51dp</dimen>
+    <dimen name="switch_height">31dp</dimen>
+    <dimen name="button_min_width_copy">72dp</dimen>
+    <dimen name="tab_bar_height">60dp</dimen>
+
+    <!-- Dynamic Type Scale (sp) -->
+    <dimen name="text_large_title">34sp</dimen>
+    <dimen name="text_screen_title">22sp</dimen>
+    <dimen name="text_section_head">17sp</dimen>
+    <dimen name="text_group_header">14sp</dimen>
+    <dimen name="text_body">17sp</dimen>
+    <dimen name="text_input">17sp</dimen>
+    <dimen name="text_subhead">15sp</dimen>
+    <dimen name="text_meta">13sp</dimen>
+    <dimen name="text_caption">12sp</dimen>
+    <dimen name="text_tab_label">11sp</dimen>
+</resources>

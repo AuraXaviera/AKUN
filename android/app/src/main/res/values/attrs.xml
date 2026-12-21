@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="SquircleIconBadgeView">
+        <attr name="badgeTone" format="enum">
+            <enum name="accent" value="0" />
+            <enum name="ok" value="1" />
+            <enum name="warn" value="2" />
+            <enum name="urgent" value="3" />
+            <enum name="neutral" value="4" />
+            <enum name="solid_accent" value="5" />
+        </attr>
+        <attr name="badgeIcon" format="reference" />
+        <attr name="badgeCornerRadius" format="dimension" />
+    </declare-styleable>
+
+    <declare-styleable name="IosSegmentedControl">
+        <attr name="scrollable" format="boolean" />
+        <attr name="elevatedSurface" format="boolean" />
+    </declare-styleable>
+</resources>

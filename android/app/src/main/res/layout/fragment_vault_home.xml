@@ -1,0 +1,363 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/akun_paper"
+    android:orientation="vertical">
+
+    <!-- Top Navigation Bar (Apple HIG Large Title + Compact 36dp visual / 48dp hit pills) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_md"
+        android:paddingTop="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md"
+        android:paddingBottom="@dimen/space_xs">
+
+        <TextView
+            android:id="@+id/txtVaultTitle"
+            style="@style/Akun.Text.LargeTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/tab_vault" />
+
+        <Button
+            android:id="@+id/btnVaultLock"
+            style="@style/Akun.Button.PillCompact"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target_min"
+            android:layout_marginEnd="@dimen/space_xs"
+            android:background="@drawable/bg_pill_compact_neutral"
+            android:text="@string/action_lock"
+            android:textColor="@color/akun_ink_2" />
+
+        <Button
+            android:id="@+id/btnVaultAdd"
+            style="@style/Akun.Button.PillCompactPrimary"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target_min"
+            android:text="@string/action_add_pill" />
+    </LinearLayout>
+
+    <!-- Borderless Recessed Search Well (WCAG AA akun_placeholder hint) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/search_height"
+        android:layout_marginStart="@dimen/space_md"
+        android:layout_marginEnd="@dimen/space_md"
+        android:background="@drawable/bg_search_well"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_sm"
+        android:paddingEnd="@dimen/space_2xs">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_search" />
+
+        <EditText
+            android:id="@+id/editVaultSearch"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="@dimen/space_xs"
+            android:layout_weight="1"
+            android:background="@color/akun_transparent"
+            android:fontFamily="sans-serif"
+            android:hint="@string/hint_search_vault"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:textColor="@color/akun_ink"
+            android:textColorHint="@color/akun_placeholder"
+            android:textSize="16sp" />
+
+        <ImageButton
+            android:id="@+id/btnClearSearch"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_text_action"
+            android:contentDescription="@string/cd_clear_search"
+            android:scaleType="center"
+            android:src="@drawable/ic_close"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Sliding-Thumb Scrollable Filter Segmented Control -->
+    <id.pribadi.akun.ui.components.IosSegmentedControl
+        android:id="@+id/vaultFilterControl"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_xs"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md"
+        app:elevatedSurface="false"
+        app:scrollable="true" />
+
+    <!-- Conditional Expiring Soon Strip (rendered ONLY when expiringCount > 0; Gate 46a) -->
+    <LinearLayout
+        android:id="@+id/expiringStrip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_md"
+        android:layout_marginTop="@dimen/space_xs"
+        android:layout_marginEnd="@dimen/space_md"
+        android:background="@drawable/bg_group_container"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_sm"
+        android:paddingTop="@dimen/space_2xs"
+        android:paddingEnd="@dimen/space_xs"
+        android:paddingBottom="@dimen/space_2xs"
+        android:visibility="gone">
+
+        <id.pribadi.akun.ui.components.SquircleIconBadgeView
+            android:id="@+id/badgeExpiringStrip"
+            android:layout_width="@dimen/badge_size_sm"
+            android:layout_height="@dimen/badge_size_sm"
+            app:badgeIcon="@drawable/ic_alert"
+            app:badgeTone="warn" />
+
+        <TextView
+            android:id="@+id/txtExpiringStrip"
+            style="@style/Akun.Text.Tabular"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_sm"
+            android:layout_marginEnd="@dimen/space_xs"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="2" />
+
+        <Button
+            android:id="@+id/btnStripReview"
+            style="@style/Akun.Button.PillCompact"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target_min"
+            android:text="@string/action_review" />
+    </LinearLayout>
+
+    <!-- 4 Explicit Data-Region States: Loading, Empty, Error, Full -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="@dimen/space_xs"
+        android:layout_weight="1">
+
+        <!-- State 1: Realistic Row Loading Skeleton -->
+        <LinearLayout
+            android:id="@+id/vaultLoadingView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_md"
+            android:layout_marginEnd="@dimen/space_md"
+            android:background="@drawable/bg_group_container"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="@dimen/space_md">
+
+                <View
+                    android:layout_width="@dimen/badge_size_md"
+                    android:layout_height="@dimen/badge_size_md"
+                    android:background="@drawable/bg_search_well" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="160dp"
+                        android:layout_height="14dp"
+                        android:background="@drawable/bg_search_well" />
+
+                    <View
+                        android:layout_width="112dp"
+                        android:layout_height="10dp"
+                        android:layout_marginTop="@dimen/space_xs"
+                        android:background="@drawable/bg_search_well" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="64dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="@dimen/space_md">
+
+                <View
+                    android:layout_width="@dimen/badge_size_md"
+                    android:layout_height="@dimen/badge_size_md"
+                    android:background="@drawable/bg_search_well" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="140dp"
+                        android:layout_height="14dp"
+                        android:background="@drawable/bg_search_well" />
+
+                    <View
+                        android:layout_width="180dp"
+                        android:layout_height="10dp"
+                        android:layout_marginTop="@dimen/space_xs"
+                        android:background="@drawable/bg_search_well" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="64dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="@dimen/space_md">
+
+                <View
+                    android:layout_width="@dimen/badge_size_md"
+                    android:layout_height="@dimen/badge_size_md"
+                    android:background="@drawable/bg_search_well" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="128dp"
+                        android:layout_height="14dp"
+                        android:background="@drawable/bg_search_well" />
+
+                    <View
+                        android:layout_width="96dp"
+                        android:layout_height="10dp"
+                        android:layout_marginTop="@dimen/space_xs"
+                        android:background="@drawable/bg_search_well" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- State 2: Empty State -->
+        <LinearLayout
+            android:id="@+id/vaultEmptyView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_md"
+            android:layout_marginEnd="@dimen/space_md"
+            android:background="@drawable/bg_group_container"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="@dimen/space_lg"
+            android:visibility="gone">
+
+            <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                android:layout_width="@dimen/badge_size_lg"
+                android:layout_height="@dimen/badge_size_lg"
+                app:badgeIcon="@drawable/ic_tab_vault"
+                app:badgeTone="accent" />
+
+            <TextView
+                android:id="@+id/txtVaultEmptyTitle"
+                style="@style/Akun.Text.SectionHead"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:gravity="center"
+                android:text="@string/empty_vault_title" />
+
+            <TextView
+                android:id="@+id/txtVaultEmptyBody"
+                style="@style/Akun.Text.Subhead"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:gravity="center"
+                android:text="@string/empty_vault_body" />
+
+            <Button
+                android:id="@+id/btnVaultEmptyAction"
+                style="@style/Akun.Button.Tinted"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:layout_marginTop="@dimen/space_md"
+                android:paddingStart="@dimen/space_lg"
+                android:paddingEnd="@dimen/space_lg"
+                android:text="@string/action_add_record" />
+        </LinearLayout>
+
+        <!-- State 3: Error State -->
+        <LinearLayout
+            android:id="@+id/vaultErrorView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_md"
+            android:layout_marginEnd="@dimen/space_md"
+            android:background="@drawable/bg_group_container"
+            android:orientation="vertical"
+            android:padding="@dimen/space_lg"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/txtVaultErrorBody"
+                style="@style/Akun.Text.Subhead"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/error_generic_load"
+                android:textColor="@color/akun_status_urgent" />
+
+            <Button
+                android:id="@+id/btnVaultRetry"
+                style="@style/Akun.Button.Tinted"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:layout_marginTop="@dimen/space_md"
+                android:text="@string/action_retry" />
+        </LinearLayout>
+
+        <!-- State 4: Transparent RecyclerView with per-row GroupedListHelper chrome -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerVault"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/akun_transparent"
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/space_md"
+            android:paddingTop="@dimen/space_2xs"
+            android:paddingEnd="@dimen/space_md"
+            android:paddingBottom="@dimen/space_lg" />
+    </FrameLayout>
+</LinearLayout>

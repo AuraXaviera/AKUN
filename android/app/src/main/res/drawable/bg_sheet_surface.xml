@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:bottom="-1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/akun_sheet_surface" />
+            <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+            <corners
+                android:topLeftRadius="@dimen/radius_sheet"
+                android:topRightRadius="@dimen/radius_sheet"
+                android:bottomLeftRadius="0dp"
+                android:bottomRightRadius="0dp" />
+        </shape>
+    </item>
+</layer-list>

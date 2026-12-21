@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AKUN</string>
+    <string name="subtitle_local_vault">Local encrypted vault</string>
+    <string name="footer_local_encrypted">Stored encrypted on this device</string>
+
+    <!-- Bottom Tab Bar (single-word labels per Apple HIG tab-bars.md) -->
+    <string name="tab_vault">Vault</string>
+    <string name="tab_expiring">Expiring</string>
+    <string name="tab_bridge">Bridge</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Lock & First-Run Create Screen -->
+    <string name="label_master_passphrase">Master passphrase</string>
+    <string name="label_confirm_passphrase">Confirm master passphrase</string>
+    <string name="hint_enter_passphrase">Enter passphrase</string>
+    <string name="hint_create_passphrase">At least 6 characters</string>
+    <string name="action_unlock">Unlock</string>
+    <string name="action_create_vault">Create vault</string>
+    <string name="action_use_biometrics">Use biometrics</string>
+    <string name="bio_prompt_title">Unlock AKUN</string>
+    <string name="bio_prompt_subtitle">Verify your identity to decrypt your local vault</string>
+    <string name="bio_prompt_negative">Use passphrase</string>
+    <string name="bio_invalidated_notice">Biometrics changed on this device. Enter your master passphrase to unlock and re-enable.</string>
+    <string name="err_passphrase_empty">Enter your master passphrase.</string>
+    <string name="err_passphrase_short">Use at least 6 characters for your master passphrase.</string>
+    <string name="err_passphrase_mismatch">Passphrases do not match.</string>
+    <string name="err_passphrase_wrong">Master passphrase is incorrect.</string>
+    <string name="err_vault_create">Could not create encrypted vault.</string>
+    <string name="err_bio_unlock">Could not unlock vault with biometrics.</string>
+    <string name="cd_toggle_passphrase_visibility">Show or hide passphrase</string>
+
+    <!-- Vault Home -->
+    <string name="action_lock">Lock</string>
+    <string name="action_add">Add</string>
+    <string name="action_add_pill">+ Add</string>
+    <string name="action_review">Review</string>
+    <string name="hint_search_vault">Search emails, numbers, providers</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="filter_all">All</string>
+    <string name="filter_credentials">Credentials</string>
+    <string name="filter_esim">eSIM</string>
+    <string name="filter_vpn">VPN</string>
+    <string name="filter_subscriptions">Plans</string>
+    <string name="filter_notes">Notes</string>
+    <string name="empty_vault_title">No saved records yet</string>
+    <string name="empty_vault_body">Add a credential, note, eSIM, or VPN plan to encrypt it locally on this device.</string>
+    <string name="empty_search_body">No records match your search query. Clear the search or add a new record.</string>
+    <string name="action_add_record">Add record</string>
+    <string name="action_retry">Retry</string>
+    <string name="error_generic_load">Could not load records from the encrypted vault. Try again or lock and reopen.</string>
+
+    <!-- Record Detail & Editor -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_archive">Archive</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_close">Close</string>
+    <string name="action_reveal">Reveal</string>
+    <string name="action_hide">Hide</string>
+    <string name="action_copy">Copy</string>
+    <string name="state_copied">Copied</string>
+    <string name="section_linked_account">Linked account</string>
+    <string name="section_linked_services">Linked services</string>
+    <string name="section_notes">Notes</string>
+    <string name="section_details">Details</string>
+    <string name="section_link_and_expiry">Link and expiry</string>
+    <string name="msg_record_archived">Record archived.</string>
+    <string name="sheet_new_record">New record</string>
+    <string name="sheet_edit_record">Edit record</string>
+    <string name="cd_sheet_grabber">Resize or dismiss sheet</string>
+    <string name="cd_disclosure">Open details</string>
+    <string name="cd_toggle_secret_visibility">Show or hide secret</string>
+    <string name="cd_selected_option">Selected</string>
+
+    <!-- Clean Human Form Labels & Field Hints -->
+    <string name="label_record_type">Type</string>
+    <string name="label_title">Title</string>
+    <string name="label_service_name">Service</string>
+    <string name="label_service_domain">Website or domain</string>
+    <string name="label_email_username">Email or username</string>
+    <string name="label_password">Password</string>
+    <string name="label_totp">TOTP secret</string>
+    <string name="label_carrier">Carrier</string>
+    <string name="label_phone_e164">Phone number</string>
+    <string name="label_iccid">ICCID</string>
+    <string name="label_plan_name">Plan name</string>
+    <string name="label_provider">Provider</string>
+    <string name="label_protocol">Protocol</string>
+    <string name="label_endpoint">Endpoint</string>
+    <string name="label_duration">Duration</string>
+    <string name="label_expiry_date">Expiry date</string>
+    <string name="label_linked_email">Linked account</string>
+    <string name="label_config_secret">Config or key</string>
+    <string name="label_note_body">Note body</string>
+
+    <string name="hint_service_name">e.g. GitHub</string>
+    <string name="hint_email_username">name@example.com</string>
+    <string name="hint_service_domain">example.com</string>
+    <string name="hint_carrier">e.g. by.U</string>
+    <string name="hint_phone_e164">+62 812 3456 7890</string>
+    <string name="hint_iccid">Optional SIM number</string>
+    <string name="hint_provider">e.g. Ghost VPN</string>
+    <string name="hint_protocol">WireGuard, SOCKS5</string>
+    <string name="hint_endpoint">vpn.example.com:51820</string>
+    <string name="hint_plan_vendor">e.g. Cloud storage</string>
+    <string name="hint_note_title">Note title</string>
+    <string name="hint_linked_email">account@example.com</string>
+    <string name="hint_expiry_date">YYYY-MM-DD</string>
+    <string name="hint_secret_new_password">Enter password</string>
+    <string name="hint_secret_keep_current">Leave blank to keep current</string>
+    <string name="hint_secret_config">Optional key or config</string>
+    <string name="hint_notes">Add private notes</string>
+    <string name="err_editor_title_required">Enter a name or title before saving.</string>
+    <string name="err_editor_save_failed">Could not save record.</string>
+
+    <string name="dur_1m">1m</string>
+    <string name="dur_3m">3m</string>
+    <string name="dur_6m">6m</string>
+    <string name="dur_1y">1y</string>
+
+    <!-- Expiring Queue -->
+    <string name="section_expired">Expired</string>
+    <string name="section_today">Today</string>
+    <string name="section_within_7d">Within 7 days</string>
+    <string name="section_within_30d">Within 30 days</string>
+    <string name="section_later">Later</string>
+    <string name="action_renew">Renew</string>
+    <string name="action_snooze">Snooze</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="empty_expiring_title">No tracked expiries yet</string>
+    <string name="empty_expiring_body">Add a VPN plan, proxy, or eSIM expiry date to receive local reminders.</string>
+    <string name="action_add_subscription">Add subscription</string>
+    <string name="notif_denied_banner">Notifications are turned off. Alerts stay visible here, or enable them in system settings.</string>
+    <string name="action_open_settings">Open settings</string>
+
+    <!-- Bridge & Conflicts -->
+    <string name="section_bridge_control">Local PC and AI bridge</string>
+    <string name="section_paired_clients">Paired PC clients</string>
+    <string name="section_conflicts">Pending sync conflicts</string>
+    <string name="label_bridge_toggle">USB bridge mode</string>
+    <string name="label_allow_secret_read">Allow secret read (5 min)</string>
+    <string name="label_adb_command">Terminal forward command</string>
+    <string name="bridge_status_off">Bridge is off</string>
+    <string name="bridge_status_listening">Listening over USB</string>
+    <string name="bridge_secret_read_off">Off by default, resets on lock</string>
+    <string name="bridge_adb_hint">adb forward tcp:18492 localabstract:akun_bridge_v1</string>
+    <string name="action_pair_pc">Pair PC</string>
+    <string name="action_revoke">Revoke</string>
+    <string name="action_stop_bridge">Stop bridge</string>
+    <string name="bridge_banner_no_notif">PC bridge is running in foreground. Tap Stop bridge when finished.</string>
+    <string name="action_keep_local">Keep local</string>
+    <string name="action_accept_incoming">Accept incoming</string>
+    <string name="empty_peers_body">No PC paired yet. Pair your workstation to let local AI tools save emails, eSIMs, and VPN plans over USB.</string>
+
+    <!-- Settings -->
+    <string name="section_security">Security</string>
+    <string name="section_reminders">Reminders</string>
+    <string name="section_vault_backup">Vault and backup</string>
+    <string name="setting_auto_lock">Auto-lock timeout</string>
+    <string name="setting_biometric">Biometric unlock</string>
+    <string name="setting_flag_secure">Block screenshots</string>
+    <string name="setting_clipboard_clear">Clipboard auto-clear</string>
+    <string name="setting_lead_times">Reminder lead days</string>
+    <string name="setting_lockscreen_privacy">Hide details on lockscreen</string>
+    <string name="setting_notif_permission">Notification settings</string>
+    <string name="setting_export_backup">Export encrypted backup</string>
+    <string name="setting_change_passphrase">Change master passphrase</string>
+    <string name="setting_wipe_vault">Wipe local vault</string>
+    <string name="label_current_passphrase">Current passphrase</string>
+    <string name="label_new_passphrase">New passphrase</string>
+    <string name="hint_current_passphrase">Enter current passphrase</string>
+    <string name="hint_new_passphrase">At least 6 characters</string>
+    <string name="label_wipe_confirmation">Confirmation</string>
+    <string name="hint_type_wipe">Type WIPE</string>
+    <string name="err_wipe_confirm">Type WIPE in uppercase to confirm.</string>
+    <string name="wipe_confirm_title">Wipe encrypted vault</string>
+    <string name="wipe_confirm_message">This permanently deletes your encrypted vault, queued updates, and paired PC keys on this device. Type WIPE to confirm.</string>
+    <string name="action_wipe">Wipe</string>
+    <string name="msg_backup_exported">Encrypted backup exported.</string>
+    <string name="msg_backup_export_failed">Could not write backup file.</string>
+    <string name="msg_passphrase_updated">Master passphrase updated. Biometric unlock remains active.</string>
+    <string name="msg_passphrase_update_failed">Could not update master passphrase.</string>
+    <string name="msg_bio_enabled">Biometric unlock enabled.</string>
+    <string name="msg_bio_disabled">Biometric unlock disabled.</string>
+    <string name="msg_bio_failed">Biometric setup failed.</string>
+    <string name="bio_enroll_subtitle">Confirm identity to wrap vault key in hardware Keystore</string>
+
+    <!-- Notifications (Gate 63 clean, VISIBILITY_PRIVATE) -->
+    <string name="notif_channel_urgent">Urgent subscription reminders</string>
+    <string name="notif_channel_upcoming">Upcoming subscription reminders</string>
+    <string name="notif_channel_bridge">Local PC bridge status</string>
+    <string name="notif_reminder_title">AKUN reminder</string>
+    <string name="notif_reminder_single">1 tracked subscription requires attention</string>
+    <string name="notif_bridge_title">PC bridge listening on ADB</string>
+    <string name="notif_bridge_body">Tap to manage paired clients or stop</string>
+</resources>

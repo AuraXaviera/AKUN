@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Akun" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/akun_paper</item>
+        <item name="android:colorBackground">@color/akun_paper</item>
+        <item name="android:statusBarColor">@color/akun_paper</item>
+        <item name="android:navigationBarColor">@color/akun_paper_2</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColorPrimary">@color/akun_ink</item>
+        <item name="android:textColorSecondary">@color/akun_ink_2</item>
+        <item name="android:colorAccent">@color/akun_accent</item>
+        <item name="android:editTextStyle">@style/Akun.Input</item>
+        <item name="android:buttonStyle">@style/Akun.Button.Secondary</item>
+    </style>
+
+    <!-- Typography Styles (Apple HIG Dynamic Type Scale + Tabular Numerals) -->
+    <style name="Akun.Text.LargeTitle" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">@dimen/text_large_title</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:letterSpacing">-0.025</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.ScreenTitle" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_screen_title</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:letterSpacing">-0.015</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.SectionHead" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_section_head</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.GroupHeader" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_group_header</item>
+        <item name="android:textColor">@color/akun_ink_2</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:paddingStart">@dimen/space_md</item>
+        <item name="android:paddingBottom">@dimen/space_xs</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.Body" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">@dimen/text_body</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.BodyEmphasized" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_body</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:letterSpacing">-0.005</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.Subhead" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">@dimen/text_subhead</item>
+        <item name="android:textColor">@color/akun_ink_2</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.Meta" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">@dimen/text_meta</item>
+        <item name="android:textColor">@color/akun_ink_2</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.Tabular" parent="Akun.Text.Subhead">
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textColor">@color/akun_ink</item>
+    </style>
+
+    <style name="Akun.Text.TabularMeta" parent="Akun.Text.Meta">
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <style name="Akun.Text.PillBadge" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_caption</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.Monospace" parent="android:Widget.TextView">
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textSize">@dimen/text_subhead</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Text.TabLabel" parent="android:Widget.TextView">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_tab_label</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:letterSpacing">0.01</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <!-- Interactive Button Hierarchy -->
+    <style name="Akun.Button.Primary" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_button_primary</item>
+        <item name="android:textColor">@color/akun_accent_fill_ink</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_body</item>
+        <item name="android:minHeight">@dimen/primary_cta_height</item>
+        <item name="android:paddingStart">@dimen/space_md</item>
+        <item name="android:paddingEnd">@dimen/space_md</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Akun.Button.Tinted" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_button_tinted</item>
+        <item name="android:textColor">@color/akun_accent</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:minHeight">@dimen/touch_target_min</item>
+        <item name="android:paddingStart">@dimen/space_md</item>
+        <item name="android:paddingEnd">@dimen/space_md</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Akun.Button.Secondary" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_button_secondary</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_subhead</item>
+        <item name="android:minHeight">@dimen/touch_target_min</item>
+        <item name="android:paddingStart">@dimen/space_md</item>
+        <item name="android:paddingEnd">@dimen/space_md</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Akun.Button.DestructiveTinted" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_button_destructive_tinted</item>
+        <item name="android:textColor">@color/akun_status_urgent</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:minHeight">@dimen/touch_target_min</item>
+        <item name="android:paddingStart">@dimen/space_md</item>
+        <item name="android:paddingEnd">@dimen/space_md</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Akun.Button.PillCompact" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_pill_compact_tinted</item>
+        <item name="android:textColor">@color/akun_accent</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:minHeight">@dimen/touch_target_min</item>
+        <item name="android:minWidth">@dimen/touch_target_min</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingBottom">6dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Akun.Button.PillCompactPrimary" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_pill_compact_accent</item>
+        <item name="android:textColor">@color/akun_accent_fill_ink</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:minHeight">@dimen/touch_target_min</item>
+        <item name="android:minWidth">@dimen/touch_target_min</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingBottom">6dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Akun.Button.TextAction" parent="android:Widget.Button">
+        <item name="android:background">@drawable/bg_text_action</item>
+        <item name="android:textColor">@color/akun_accent</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">@dimen/text_subhead</item>
+        <item name="android:minHeight">@dimen/touch_target_min</item>
+        <item name="android:minWidth">@dimen/touch_target_min</item>
+        <item name="android:paddingStart">@dimen/space_sm</item>
+        <item name="android:paddingEnd">@dimen/space_sm</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <!-- Text Inputs -->
+    <style name="Akun.Input" parent="android:Widget.EditText">
+        <item name="android:background">@drawable/bg_input_well</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:textColorHint">@color/akun_placeholder</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">@dimen/text_input</item>
+        <item name="android:minHeight">@dimen/input_height</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">@dimen/space_xs</item>
+        <item name="android:paddingBottom">@dimen/space_xs</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Akun.Input.GroupedRow" parent="android:Widget.EditText">
+        <item name="android:background">@color/akun_transparent</item>
+        <item name="android:textColor">@color/akun_ink</item>
+        <item name="android:textColorHint">@color/akun_placeholder</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">@dimen/text_input</item>
+        <item name="android:minHeight">@dimen/input_height</item>
+        <item name="android:paddingStart">@dimen/space_md</item>
+        <item name="android:paddingEnd">@dimen/space_md</item>
+        <item name="android:paddingTop">@dimen/space_xs</item>
+        <item name="android:paddingBottom">@dimen/space_xs</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+</resources>

@@ -1,0 +1,23 @@
+# Rust build outputs
+/rust/target/
+**/target/
+
+# Android / Gradle outputs
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.tmp
+*.akun
+*.bin

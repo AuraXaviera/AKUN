@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/akun_paper"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_md"
+        android:paddingTop="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md"
+        android:paddingBottom="@dimen/space_xs">
+
+        <TextView
+            style="@style/Akun.Text.LargeTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/tab_expiring" />
+    </LinearLayout>
+
+    <!-- Contextual POST_NOTIFICATIONS denied banner -->
+    <LinearLayout
+        android:id="@+id/notifDeniedBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/space_md"
+        android:layout_marginEnd="@dimen/space_md"
+        android:layout_marginBottom="@dimen/space_xs"
+        android:background="@drawable/bg_group_container"
+        android:orientation="vertical"
+        android:padding="@dimen/space_md"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                android:layout_width="@dimen/badge_size_sm"
+                android:layout_height="@dimen/badge_size_sm"
+                app:badgeIcon="@drawable/ic_bell"
+                app:badgeTone="warn" />
+
+            <TextView
+                style="@style/Akun.Text.Meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_sm"
+                android:layout_weight="1"
+                android:text="@string/notif_denied_banner"
+                android:textColor="@color/akun_ink" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnOpenNotifSettings"
+            style="@style/Akun.Button.PillCompact"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target_min"
+            android:layout_marginTop="@dimen/space_xs"
+            android:text="@string/action_open_settings" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <!-- Empty State with Centered Squircle Crest -->
+        <LinearLayout
+            android:id="@+id/expiringEmptyView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_md"
+            android:layout_marginTop="@dimen/space_xs"
+            android:layout_marginEnd="@dimen/space_md"
+            android:background="@drawable/bg_group_container"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="@dimen/space_lg"
+            android:visibility="gone">
+
+            <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                android:layout_width="@dimen/badge_size_lg"
+                android:layout_height="@dimen/badge_size_lg"
+                app:badgeIcon="@drawable/ic_tab_expiring"
+                app:badgeTone="ok" />
+
+            <TextView
+                style="@style/Akun.Text.SectionHead"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_sm"
+                android:gravity="center"
+                android:text="@string/empty_expiring_title" />
+
+            <TextView
+                style="@style/Akun.Text.Subhead"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_xs"
+                android:gravity="center"
+                android:text="@string/empty_expiring_body" />
+
+            <Button
+                android:id="@+id/btnExpiringEmptyAdd"
+                style="@style/Akun.Button.Tinted"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:layout_marginTop="@dimen/space_md"
+                android:paddingStart="@dimen/space_lg"
+                android:paddingEnd="@dimen/space_lg"
+                android:text="@string/action_add_subscription" />
+        </LinearLayout>
+
+        <!-- Grouped Urgency Queue -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerExpiring"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/akun_transparent"
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/space_md"
+            android:paddingEnd="@dimen/space_md"
+            android:paddingBottom="@dimen/space_lg" />
+    </FrameLayout>
+</LinearLayout>

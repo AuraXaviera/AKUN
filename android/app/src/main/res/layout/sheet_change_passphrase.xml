@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:orientation="vertical">
+
+        <TextView
+            style="@style/Akun.Text.Meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:labelFor="@+id/editCurrentPassphrase"
+            android:paddingStart="@dimen/space_md"
+            android:paddingTop="@dimen/space_sm"
+            android:paddingEnd="@dimen/space_md"
+            android:text="@string/label_current_passphrase" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/editCurrentPassphrase"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/input_height"
+                android:layout_weight="1"
+                android:autofillHints="password"
+                android:hint="@string/hint_current_passphrase"
+                android:imeOptions="actionNext"
+                android:inputType="textPassword"
+                android:maxLines="1" />
+
+            <ImageButton
+                android:id="@+id/btnToggleCurrentPass"
+                android:layout_width="@dimen/touch_target_min"
+                android:layout_height="@dimen/touch_target_min"
+                android:background="@drawable/bg_text_action"
+                android:contentDescription="@string/cd_toggle_passphrase_visibility"
+                android:scaleType="center"
+                android:src="@drawable/ic_eye" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/hairline"
+            android:layout_marginStart="@dimen/space_md"
+            android:background="@color/akun_rule_subtle" />
+
+        <TextView
+            style="@style/Akun.Text.Meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:labelFor="@+id/editNewPassphrase"
+            android:paddingStart="@dimen/space_md"
+            android:paddingTop="@dimen/space_sm"
+            android:paddingEnd="@dimen/space_md"
+            android:text="@string/label_new_passphrase" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/editNewPassphrase"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/input_height"
+                android:layout_weight="1"
+                android:autofillHints="password"
+                android:hint="@string/hint_new_passphrase"
+                android:imeOptions="actionDone"
+                android:inputType="textPassword"
+                android:maxLines="1" />
+
+            <ImageButton
+                android:id="@+id/btnToggleNewPass"
+                android:layout_width="@dimen/touch_target_min"
+                android:layout_height="@dimen/touch_target_min"
+                android:background="@drawable/bg_text_action"
+                android:contentDescription="@string/cd_toggle_passphrase_visibility"
+                android:scaleType="center"
+                android:src="@drawable/ic_eye" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtChangePassError"
+        style="@style/Akun.Text.Meta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_xs"
+        android:accessibilityLiveRegion="polite"
+        android:minHeight="@dimen/error_slot_min_height"
+        android:textColor="@color/akun_status_urgent" />
+</LinearLayout>

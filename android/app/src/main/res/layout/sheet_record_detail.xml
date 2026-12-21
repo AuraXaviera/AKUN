@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Record Identity Hero Block -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="@dimen/space_sm">
+
+        <id.pribadi.akun.ui.components.SquircleIconBadgeView
+            android:id="@+id/badgeDetailCategory"
+            android:layout_width="@dimen/badge_size_lg"
+            android:layout_height="@dimen/badge_size_lg"
+            app:badgeIcon="@drawable/ic_cat_credential"
+            app:badgeTone="accent" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_sm"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/txtDetailTitle"
+                style="@style/Akun.Text.ScreenTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/txtDetailSubtitle"
+                style="@style/Akun.Text.PillBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_2xs"
+                android:background="@drawable/bg_pill_neutral"
+                android:textColor="@color/akun_ink_2" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Grouped Details Card -->
+    <TextView
+        style="@style/Akun.Text.GroupHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_xs"
+        android:text="@string/section_details" />
+
+    <LinearLayout
+        android:id="@+id/detailFieldsContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:orientation="vertical" />
+
+    <!-- Linked Account / Linked Services Card -->
+    <TextView
+        android:id="@+id/txtDetailLinkedHeader"
+        style="@style/Akun.Text.GroupHeader"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_lg"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/detailLinkedContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:orientation="vertical"
+        android:visibility="gone" />
+
+    <!-- Destructive Tinted Archive CTA -->
+    <Button
+        android:id="@+id/btnDetailArchive"
+        style="@style/Akun.Button.DestructiveTinted"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/touch_target_min"
+        android:layout_marginTop="@dimen/space_lg"
+        android:text="@string/action_archive" />
+</LinearLayout>

@@ -1,0 +1,422 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/akun_paper">
+
+    <!-- Lock / Create Vault Screen (Screen 1) -->
+    <include
+        android:id="@+id/lockScreen"
+        layout="@layout/view_lock_screen"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Unlocked Main Shell (edge-to-edge top/side insets; bottomTabBar absorbs bottom inset) -->
+    <LinearLayout
+        android:id="@+id/unlockedShell"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/akun_paper"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- Persistent Stop Bridge banner shown ONLY when Bridge runs without POST_NOTIFICATIONS -->
+        <LinearLayout
+            android:id="@+id/bridgeNoNotifBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/akun_tint_warn"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/space_md"
+            android:paddingTop="@dimen/space_xs"
+            android:paddingEnd="@dimen/space_xs"
+            android:paddingBottom="@dimen/space_xs"
+            android:visibility="gone">
+
+            <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                android:layout_width="@dimen/badge_size_sm"
+                android:layout_height="@dimen/badge_size_sm"
+                app:badgeIcon="@drawable/ic_usb_bridge"
+                app:badgeTone="warn" />
+
+            <TextView
+                style="@style/Akun.Text.Meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_sm"
+                android:layout_weight="1"
+                android:text="@string/bridge_banner_no_notif"
+                android:textColor="@color/akun_ink" />
+
+            <Button
+                android:id="@+id/btnBannerStopBridge"
+                style="@style/Akun.Button.TextAction"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:text="@string/action_stop_bridge"
+                android:textColor="@color/akun_status_urgent" />
+        </LinearLayout>
+
+        <!-- Content region + floating Sonner-style Undo HUD (zero layout shift on show/hide) -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <FrameLayout
+                android:id="@+id/fragmentContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <id.pribadi.akun.ui.UndoBarView
+                android:id="@+id/undoBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:layout_marginStart="@dimen/space_md"
+                android:layout_marginEnd="@dimen/space_md"
+                android:layout_marginBottom="@dimen/space_sm"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Top 1dp subtle hairline above bottom Tab Bar -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/hairline"
+            android:background="@color/akun_rule_subtle" />
+
+        <!-- iOS-Style 4-Tab Bottom Navigation Bar (bottom inset applied as paddingBottom in MainActivity) -->
+        <LinearLayout
+            android:id="@+id/bottomTabBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/akun_paper_2"
+            android:baselineAligned="false"
+            android:minHeight="@dimen/tab_bar_height"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:id="@+id/tabVault"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/tab_bar_height"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab_item"
+                android:clickable="true"
+                android:focusable="true">
+
+                <LinearLayout
+                    android:id="@+id/tabGroupVault"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:layout_width="44dp"
+                        android:layout_height="30dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <ImageView
+                            android:id="@+id/iconTabVault"
+                            android:layout_width="@dimen/icon_size_tab"
+                            android:layout_height="@dimen/icon_size_tab"
+                            android:layout_gravity="center"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_tab_vault_filled" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/labelTabVault"
+                        style="@style/Akun.Text.TabLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_3xs"
+                        android:text="@string/tab_vault"
+                        android:textColor="@color/akun_accent" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/tabExpiring"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/tab_bar_height"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab_item"
+                android:clickable="true"
+                android:focusable="true">
+
+                <LinearLayout
+                    android:id="@+id/tabGroupExpiring"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:layout_width="44dp"
+                        android:layout_height="30dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <ImageView
+                            android:id="@+id/iconTabExpiring"
+                            android:layout_width="@dimen/icon_size_tab"
+                            android:layout_height="@dimen/icon_size_tab"
+                            android:layout_gravity="center"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_tab_expiring" />
+
+                        <TextView
+                            android:id="@+id/badgeTabExpiring"
+                            android:layout_width="wrap_content"
+                            android:layout_height="18dp"
+                            android:layout_gravity="top|end"
+                            android:background="@drawable/bg_badge_urgent"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minWidth="18dp"
+                            android:paddingStart="5dp"
+                            android:paddingEnd="5dp"
+                            android:textColor="@color/akun_badge_ink"
+                            android:textSize="@dimen/text_tab_label"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/labelTabExpiring"
+                        style="@style/Akun.Text.TabLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_3xs"
+                        android:text="@string/tab_expiring"
+                        android:textColor="@color/akun_ink_2" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/tabBridge"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/tab_bar_height"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab_item"
+                android:clickable="true"
+                android:focusable="true">
+
+                <LinearLayout
+                    android:id="@+id/tabGroupBridge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:layout_width="44dp"
+                        android:layout_height="30dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <ImageView
+                            android:id="@+id/iconTabBridge"
+                            android:layout_width="@dimen/icon_size_tab"
+                            android:layout_height="@dimen/icon_size_tab"
+                            android:layout_gravity="center"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_tab_bridge" />
+
+                        <TextView
+                            android:id="@+id/badgeTabBridge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="18dp"
+                            android:layout_gravity="top|end"
+                            android:background="@drawable/bg_badge_urgent"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minWidth="18dp"
+                            android:paddingStart="5dp"
+                            android:paddingEnd="5dp"
+                            android:textColor="@color/akun_badge_ink"
+                            android:textSize="@dimen/text_tab_label"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/labelTabBridge"
+                        style="@style/Akun.Text.TabLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_3xs"
+                        android:text="@string/tab_bridge"
+                        android:textColor="@color/akun_ink_2" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/tabSettings"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/tab_bar_height"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tab_item"
+                android:clickable="true"
+                android:focusable="true">
+
+                <LinearLayout
+                    android:id="@+id/tabGroupSettings"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:layout_width="44dp"
+                        android:layout_height="30dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <ImageView
+                            android:id="@+id/iconTabSettings"
+                            android:layout_width="@dimen/icon_size_tab"
+                            android:layout_height="@dimen/icon_size_tab"
+                            android:layout_gravity="center"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_tab_settings" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/labelTabSettings"
+                        style="@style/Akun.Text.TabLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_3xs"
+                        android:text="@string/tab_settings"
+                        android:textColor="@color/akun_ink_2" />
+                </LinearLayout>
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Single-at-a-Time Vaul-Inspired Apple HIG Modal Sheet Host -->
+    <FrameLayout
+        android:id="@+id/sheetOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/akun_transparent"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/sheetScrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/akun_scrim"
+            android:clickable="true"
+            android:focusable="true"
+            android:importantForAccessibility="no" />
+
+        <LinearLayout
+            android:id="@+id/sheetCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginTop="@dimen/space_sm"
+            android:background="@drawable/bg_sheet_surface"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical">
+
+            <!-- Apple HIG Grabber Pill -->
+            <FrameLayout
+                android:id="@+id/sheetGrabberArea"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clickable="true"
+                android:contentDescription="@string/cd_sheet_grabber"
+                android:focusable="true"
+                android:paddingTop="10dp"
+                android:paddingBottom="6dp">
+
+                <View
+                    android:layout_width="@dimen/grabber_width"
+                    android:layout_height="@dimen/grabber_height"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_sheet_grabber" />
+            </FrameLayout>
+
+            <!-- Sheet Header: Leading Cancel, Center Title, Prominent Trailing Primary Pill -->
+            <LinearLayout
+                android:id="@+id/sheetHeaderBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_xs"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_xs">
+
+                <Button
+                    android:id="@+id/btnSheetCancel"
+                    style="@style/Akun.Button.TextAction"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/touch_target_min"
+                    android:text="@string/action_cancel" />
+
+                <TextView
+                    android:id="@+id/txtSheetTitle"
+                    style="@style/Akun.Text.SectionHead"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingStart="@dimen/space_xs"
+                    android:paddingEnd="@dimen/space_xs" />
+
+                <Button
+                    android:id="@+id/btnSheetPrimary"
+                    style="@style/Akun.Button.PillCompactPrimary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/touch_target_min"
+                    android:text="@string/action_save" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:background="@color/akun_rule_subtle" />
+
+            <ScrollView
+                android:id="@+id/sheetBodyScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipToPadding="false"
+                android:overScrollMode="ifContentScrolls">
+
+                <FrameLayout
+                    android:id="@+id/sheetBodyContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="@dimen/space_md"
+                    android:paddingTop="@dimen/space_md"
+                    android:paddingEnd="@dimen/space_md"
+                    android:paddingBottom="@dimen/space_lg" />
+            </ScrollView>
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

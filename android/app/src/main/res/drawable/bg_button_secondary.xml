@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/akun_paper_2" />
+            <stroke android:width="@dimen/focus_stroke" android:color="@color/akun_focus_ring" />
+            <corners android:radius="@dimen/radius_control" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/akun_paper_3" />
+            <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+            <corners android:radius="@dimen/radius_control" />
+        </shape>
+    </item>
+    <item android:state_hovered="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/akun_paper_3" />
+            <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+            <corners android:radius="@dimen/radius_control" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/akun_paper_2" />
+            <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+            <corners android:radius="@dimen/radius_control" />
+        </shape>
+    </item>
+</selector>

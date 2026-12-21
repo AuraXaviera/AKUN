@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/expRowRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/akun_transparent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/space_md"
+        android:paddingTop="@dimen/space_sm"
+        android:paddingEnd="@dimen/space_md"
+        android:paddingBottom="@dimen/space_xs">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                android:id="@+id/badgeExpCategory"
+                android:layout_width="@dimen/badge_size_md"
+                android:layout_height="@dimen/badge_size_md"
+                app:badgeIcon="@drawable/ic_cat_subscription"
+                app:badgeTone="warn" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_sm"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/expRowTop"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/txtExpTitle"
+                        style="@style/Akun.Text.BodyEmphasized"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1" />
+
+                    <TextView
+                        android:id="@+id/txtExpCountdown"
+                        style="@style/Akun.Text.PillBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_xs"
+                        android:background="@drawable/bg_pill_warn"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="1" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txtExpMeta"
+                    style="@style/Akun.Text.TabularMeta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_3xs"
+                    android:ellipsize="middle"
+                    android:maxLines="1" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Action strip: tinted Renew pill + quiet Snooze / Dismiss text actions -->
+        <LinearLayout
+            android:id="@+id/expActionsRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_2xs"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnExpRenew"
+                style="@style/Akun.Button.PillCompact"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:text="@string/action_renew" />
+
+            <Button
+                android:id="@+id/btnExpSnooze"
+                style="@style/Akun.Button.TextAction"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:layout_marginStart="@dimen/space_xs"
+                android:text="@string/action_snooze"
+                android:textColor="@color/akun_ink_2"
+                android:textSize="@dimen/text_group_header" />
+
+            <Button
+                android:id="@+id/btnExpDismiss"
+                style="@style/Akun.Button.TextAction"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:layout_marginStart="@dimen/space_2xs"
+                android:text="@string/action_dismiss"
+                android:textColor="@color/akun_ink_2"
+                android:textSize="@dimen/text_group_header" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 1dp Inset Hairline Separator aligned with text column (64dp) -->
+    <View
+        android:id="@+id/expRowDivider"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/hairline"
+        android:layout_marginStart="64dp"
+        android:background="@color/akun_rule_subtle" />
+</LinearLayout>

@@ -1,0 +1,17 @@
+[package]
+name = "akun-mcp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "akun-mcp"
+path = "src/main.rs"
+
+[dependencies]
+akun-core = { path = "../akun-core" }
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+sha2 = { version = "0.10", default-features = false }
+hmac = { version = "0.12", default-features = false }
+rand_core = { version = "0.6", default-features = false, features = ["getrandom"] }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }

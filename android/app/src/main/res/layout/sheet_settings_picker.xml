@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/txtPickerSubtitle"
+        style="@style/Akun.Text.Subhead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="@dimen/space_sm"
+        android:paddingStart="@dimen/space_2xs"
+        android:paddingEnd="@dimen/space_2xs"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/pickerOptionsContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_sheet_group_container"
+        android:orientation="vertical" />
+</LinearLayout>

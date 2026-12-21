@@ -1,0 +1,398 @@
+package id.pribadi.akun.ui
+
+import android.content.Intent
+import android.graphics.Typeface
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import id.pribadi.akun.R
+import id.pribadi.akun.core.SecretBuffer
+import id.pribadi.akun.databinding.FragmentSettingsBinding
+import id.pribadi.akun.databinding.SheetChangePassphraseBinding
+import id.pribadi.akun.databinding.SheetSettingsPickerBinding
+import id.pribadi.akun.databinding.SheetWipeConfirmBinding
+import id.pribadi.akun.security.WindowSecurity
+import id.pribadi.akun.ui.components.AkunMotion
+import id.pribadi.akun.ui.components.VaulSheetController
+import java.util.Arrays
+
+class SettingsFragment : Fragment() {
+
+    private var _binding: FragmentSettingsBinding? = null
+    private val binding get() = _binding!!
+    private var suppressCallbacks = false
+
+    private val autoLockChoices = listOf(
+        0L to "Immediate",
+        30_000L to "30s",
+        120_000L to "2m",
+        300_000L to "5m"
+    )
+    private val clipboardChoices = listOf(
+        15 to "15s",
+        30 to "30s",
+        60 to "60s",
+        0 to "Off"
+    )
+    private val leadDaysChoices = listOf(
+        "30,7,3,1,0" to "30, 7, 3, 1, 0 days",
+        "7,3,1,0" to "7, 3, 1, 0 days",
+        "3,1,0" to "3, 1, 0 days",
+        "1,0" to "1, 0 days"
+    )
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentSettingsBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val act = activity as? MainActivity ?: return
+        val prefs = act.repo.prefs
+
+        listOf(
+            binding.cardSettingsSecurity,
+            binding.cardSettingsReminders,
+            binding.cardSettingsVault
+        ).forEach { card ->
+            card.clipToOutline = true
+            AkunMotion.applyLightCardElevation(card)
+        }
+
+        binding.rowAutoLock.setOnClickListener {
+            AkunHaptics.selection(it)
+            showOptionPickerSheet(
+                act = act,
+                title = getString(R.string.setting_auto_lock),
+                options = autoLockChoices,
+                selectedValue = prefs.autoLockTimeoutMs
+            ) { chosen ->
+                prefs.autoLockTimeoutMs = chosen
+                act.repo.syncSettingsToCore()
+                refreshData()
+            }
+        }
+
+        binding.switchBiometric.setOnCheckedChangeListener { btn, checked ->
+            if (suppressCallbacks) return@setOnCheckedChangeListener
+            AkunHaptics.selection(btn)
+            if (checked) {
+                act.repo.bioManager.authenticateForEnroll(
+                    activity = act,
+                    title = getString(R.string.bio_prompt_title),
+                    subtitle = getString(R.string.bio_enroll_subtitle),
+                    negativeText = getString(R.string.action_cancel),
+                    onAuthenticated = { cipher ->
+                        val dekRes = act.repo.exportDekForBio()
+                        dekRes.onSuccess { buf ->
+                            buf.use {
+                                act.repo.bioManager.saveWrappedDek(cipher, it.bytes())
+                            }
+                            showStatus(getString(R.string.msg_bio_enabled))
+                            refreshData()
+                        }.onFailure { err ->
+                            showStatus(err.message ?: getString(R.string.msg_bio_failed))
+                            refreshData()
+                        }
+                    },
+                    onError = { msg ->
+                        if (msg.isNotBlank()) showStatus(msg)
+                        refreshData()
+                    }
+                )
+            } else {
+                act.repo.bioManager.clearEnrollment()
+                showStatus(getString(R.string.msg_bio_disabled))
+                refreshData()
+            }
+        }
+
+        binding.switchFlagSecure.setOnCheckedChangeListener { btn, checked ->
+            if (suppressCallbacks) return@setOnCheckedChangeListener
+            AkunHaptics.selection(btn)
+            prefs.flagSecureEnabled = checked
+            WindowSecurity.apply(act, checked)
+        }
+
+        binding.rowClipboardClear.setOnClickListener {
+            AkunHaptics.selection(it)
+            showOptionPickerSheet(
+                act = act,
+                title = getString(R.string.setting_clipboard_clear),
+                options = clipboardChoices,
+                selectedValue = prefs.clipboardClearSec
+            ) { chosen ->
+                prefs.clipboardClearSec = chosen
+                refreshData()
+            }
+        }
+
+        binding.rowLeadDays.setOnClickListener {
+            AkunHaptics.selection(it)
+            showOptionPickerSheet(
+                act = act,
+                title = getString(R.string.setting_lead_times),
+                options = leadDaysChoices,
+                selectedValue = prefs.leadDaysCsv
+            ) { chosen ->
+                prefs.leadDaysCsv = chosen
+                act.repo.syncSettingsToCore()
+                refreshData()
+            }
+        }
+
+        binding.switchLockscreenPrivate.setOnCheckedChangeListener { btn, checked ->
+            if (suppressCallbacks) return@setOnCheckedChangeListener
+            AkunHaptics.selection(btn)
+            prefs.lockscreenPrivate = checked
+            act.repo.syncSettingsToCore()
+        }
+
+        binding.rowNotificationSettings.setOnClickListener {
+            AkunHaptics.selection(it)
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, requireContext().packageName)
+            }
+            startActivity(intent)
+        }
+
+        binding.rowExportVault.setOnClickListener {
+            AkunHaptics.selection(it)
+            act.launchVaultExportSaf()
+        }
+
+        binding.rowChangePassphrase.setOnClickListener {
+            AkunHaptics.selection(it)
+            showChangePassphraseSheet(act)
+        }
+
+        binding.rowWipeVault.setOnClickListener {
+            AkunHaptics.reject(it)
+            showWipeVaultSheet(act)
+        }
+
+        refreshData()
+    }
+
+    fun showStatus(msg: String) {
+        if (_binding != null) {
+            binding.txtSettingsStatus.text = msg
+        }
+    }
+
+    fun refreshData() {
+        val act = activity as? MainActivity ?: return
+        val prefs = act.repo.prefs
+        suppressCallbacks = true
+        binding.txtAutoLockValue.text =
+            autoLockChoices.firstOrNull { it.first == prefs.autoLockTimeoutMs }?.second ?: "2m"
+        binding.switchBiometric.isEnabled = act.repo.bioManager.isStrongBiometricAvailable()
+        binding.switchBiometric.setChecked(act.repo.bioManager.hasEnrolledWrap(), animate = false)
+        binding.switchFlagSecure.setChecked(prefs.flagSecureEnabled, animate = false)
+        binding.txtClipboardValue.text =
+            clipboardChoices.firstOrNull { it.first == prefs.clipboardClearSec }?.second ?: "30s"
+        binding.txtLeadDaysValue.text =
+            leadDaysChoices.firstOrNull { it.first == prefs.leadDaysCsv }?.second ?: "${prefs.leadDaysCsv} days"
+        binding.switchLockscreenPrivate.setChecked(prefs.lockscreenPrivate, animate = false)
+        suppressCallbacks = false
+    }
+
+    private fun <T> showOptionPickerSheet(
+        act: MainActivity,
+        title: String,
+        options: List<Pair<T, String>>,
+        selectedValue: T,
+        onSelected: (T) -> Unit
+    ) {
+        val ctx = requireContext()
+        val sheet = SheetSettingsPickerBinding.inflate(LayoutInflater.from(ctx))
+        val container = sheet.pickerOptionsContainer
+        container.clipToOutline = true
+        AkunMotion.applyLightCardElevation(container)
+
+        val padMd = resources.getDimensionPixelSize(R.dimen.space_md)
+        val padSm = resources.getDimensionPixelSize(R.dimen.space_sm)
+        val checkSize = (resources.displayMetrics.density * 20f).toInt()
+        val rowMinH = (resources.displayMetrics.density * 52f).toInt()
+        val hairline = resources.getDimensionPixelSize(R.dimen.hairline)
+
+        options.forEachIndexed { idx, (value, label) ->
+            if (idx > 0) {
+                val divider = View(ctx).apply {
+                    setBackgroundColor(ContextCompat.getColor(ctx, R.color.akun_rule_subtle))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        hairline
+                    ).apply { marginStart = padMd }
+                }
+                container.addView(divider)
+            }
+            val isSelected = value == selectedValue
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = rowMinH
+                background = ContextCompat.getDrawable(ctx, R.drawable.bg_row_selectable)
+                isClickable = true
+                isFocusable = true
+                setPadding(padMd, padSm, padMd, padSm)
+                setOnClickListener {
+                    AkunHaptics.selection(it)
+                    onSelected(value)
+                    act.dismissSheet()
+                }
+            }
+            val tvLabel = TextView(
+                ctx,
+                null,
+                0,
+                if (isSelected) R.style.Akun_Text_BodyEmphasized else R.style.Akun_Text_Body
+            ).apply {
+                text = label
+                fontFeatureSettings = "tnum"
+                setTextColor(
+                    ContextCompat.getColor(
+                        ctx,
+                        if (isSelected) R.color.akun_accent else R.color.akun_ink
+                    )
+                )
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val checkIcon = ImageView(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(checkSize, checkSize).apply {
+                    marginStart = padSm
+                }
+                setImageResource(R.drawable.ic_check)
+                setColorFilter(ContextCompat.getColor(ctx, R.color.akun_accent))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                visibility = if (isSelected) View.VISIBLE else View.INVISIBLE
+            }
+            row.addView(tvLabel)
+            row.addView(checkIcon)
+            container.addView(row)
+        }
+
+        act.presentSheet(
+            title = title,
+            primaryLabel = null,
+            contentView = sheet.root,
+            detent = VaulSheetController.Detent.MEDIUM
+        )
+    }
+
+    private fun showChangePassphraseSheet(act: MainActivity) {
+        val ctx = requireContext()
+        val sheet = SheetChangePassphraseBinding.inflate(LayoutInflater.from(ctx))
+        var curVisible = false
+        var newVisible = false
+
+        fun toggleVisibility(
+            edit: android.widget.EditText,
+            btn: android.widget.ImageButton,
+            visible: Boolean
+        ) {
+            val sel = edit.selectionEnd.coerceAtLeast(0)
+            edit.inputType = if (visible) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            edit.typeface = Typeface.SANS_SERIF
+            edit.setSelection(sel.coerceAtMost(edit.text?.length ?: 0))
+            btn.setImageResource(if (visible) R.drawable.ic_eye_off else R.drawable.ic_eye)
+        }
+
+        sheet.btnToggleCurrentPass.setOnClickListener {
+            AkunHaptics.selection(it)
+            curVisible = !curVisible
+            toggleVisibility(sheet.editCurrentPassphrase, sheet.btnToggleCurrentPass, curVisible)
+        }
+        sheet.btnToggleNewPass.setOnClickListener {
+            AkunHaptics.selection(it)
+            newVisible = !newVisible
+            toggleVisibility(sheet.editNewPassphrase, sheet.btnToggleNewPass, newVisible)
+        }
+
+        act.presentSheet(
+            title = getString(R.string.setting_change_passphrase),
+            primaryLabel = getString(R.string.action_save),
+            contentView = sheet.root,
+            detent = VaulSheetController.Detent.MEDIUM
+        ) {
+            sheet.txtChangePassError.text = ""
+            val oldB = SecretBuffer.extractAndClearEditable(sheet.editCurrentPassphrase.text)
+            val newB = SecretBuffer.extractAndClearEditable(sheet.editNewPassphrase.text)
+            if (oldB.isEmpty()) {
+                Arrays.fill(oldB, 0.toByte())
+                Arrays.fill(newB, 0.toByte())
+                AkunHaptics.reject(sheet.editCurrentPassphrase)
+                AkunMotion.shakeReject(sheet.root)
+                sheet.txtChangePassError.text = getString(R.string.err_passphrase_empty)
+                return@presentSheet
+            }
+            if (newB.size < 6) {
+                Arrays.fill(oldB, 0.toByte())
+                Arrays.fill(newB, 0.toByte())
+                AkunHaptics.reject(sheet.editNewPassphrase)
+                AkunMotion.shakeReject(sheet.root)
+                sheet.txtChangePassError.text = getString(R.string.err_passphrase_short)
+                return@presentSheet
+            }
+            val env = act.repo.changePassphrase(oldB, newB)
+            if (env.ok) {
+                AkunHaptics.confirm(act.binding.btnSheetPrimary)
+                act.dismissSheet()
+                showStatus(getString(R.string.msg_passphrase_updated))
+            } else {
+                AkunHaptics.reject(act.binding.btnSheetPrimary)
+                AkunMotion.shakeReject(sheet.root)
+                sheet.txtChangePassError.text =
+                    env.errorMessage ?: getString(R.string.msg_passphrase_update_failed)
+            }
+        }
+    }
+
+    private fun showWipeVaultSheet(act: MainActivity) {
+        val ctx = requireContext()
+        val sheet = SheetWipeConfirmBinding.inflate(LayoutInflater.from(ctx))
+        AkunMotion.attachPressScale(sheet.btnConfirmWipe)
+
+        sheet.btnConfirmWipe.setOnClickListener {
+            val typed = sheet.editWipeConfirm.text?.toString()?.trim() ?: ""
+            if (typed == "WIPE") {
+                AkunHaptics.impact(it)
+                act.wipeVaultAndRelock()
+            } else {
+                AkunHaptics.reject(it)
+                AkunMotion.shakeReject(sheet.editWipeConfirm)
+                sheet.txtWipeError.text = getString(R.string.err_wipe_confirm)
+            }
+        }
+
+        act.presentSheet(
+            title = getString(R.string.wipe_confirm_title),
+            primaryLabel = null,
+            contentView = sheet.root,
+            detent = VaulSheetController.Detent.MEDIUM
+        )
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+}

@@ -1,0 +1,508 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/akun_paper"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/space_md"
+        android:paddingTop="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md"
+        android:paddingBottom="@dimen/space_lg">
+
+        <TextView
+            style="@style/Akun.Text.LargeTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/tab_settings" />
+
+        <!-- Section 1: Security -->
+        <TextView
+            style="@style/Akun.Text.GroupHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_md"
+            android:text="@string/section_security" />
+
+        <LinearLayout
+            android:id="@+id/cardSettingsSecurity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_group_container"
+            android:orientation="vertical">
+
+            <!-- Auto-lock timeout -->
+            <LinearLayout
+                android:id="@+id/rowAutoLock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_timer"
+                    app:badgeTone="accent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_auto_lock" />
+
+                <TextView
+                    android:id="@+id/txtAutoLockValue"
+                    style="@style/Akun.Text.TabularMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_xs" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Biometric unlock -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_2xs"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_2xs">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_biometric"
+                    app:badgeTone="ok" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_marginEnd="@dimen/space_xs"
+                    android:layout_weight="1"
+                    android:text="@string/setting_biometric" />
+
+                <id.pribadi.akun.ui.components.IosSwitchView
+                    android:id="@+id/switchBiometric"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Block screenshots -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_2xs"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_2xs">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_shield_lock"
+                    app:badgeTone="accent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_marginEnd="@dimen/space_xs"
+                    android:layout_weight="1"
+                    android:text="@string/setting_flag_secure" />
+
+                <id.pribadi.akun.ui.components.IosSwitchView
+                    android:id="@+id/switchFlagSecure"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Clipboard auto-clear -->
+            <LinearLayout
+                android:id="@+id/rowClipboardClear"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_clipboard"
+                    app:badgeTone="neutral" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_clipboard_clear" />
+
+                <TextView
+                    android:id="@+id/txtClipboardValue"
+                    style="@style/Akun.Text.TabularMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_xs" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Section 2: Reminders -->
+        <TextView
+            style="@style/Akun.Text.GroupHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_lg"
+            android:text="@string/section_reminders" />
+
+        <LinearLayout
+            android:id="@+id/cardSettingsReminders"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_group_container"
+            android:orientation="vertical">
+
+            <!-- Reminder lead days (interactive sheet picker) -->
+            <LinearLayout
+                android:id="@+id/rowLeadDays"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_cat_subscription"
+                    app:badgeTone="warn" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_lead_times" />
+
+                <TextView
+                    android:id="@+id/txtLeadDaysValue"
+                    style="@style/Akun.Text.TabularMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_xs" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Hide details on lockscreen -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_2xs"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_2xs">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_eye_private"
+                    app:badgeTone="accent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_marginEnd="@dimen/space_xs"
+                    android:layout_weight="1"
+                    android:text="@string/setting_lockscreen_privacy" />
+
+                <id.pribadi.akun.ui.components.IosSwitchView
+                    android:id="@+id/switchLockscreenPrivate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Notification settings -->
+            <LinearLayout
+                android:id="@+id/rowNotificationSettings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_bell"
+                    app:badgeTone="urgent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_notif_permission" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Section 3: Vault and Backup -->
+        <TextView
+            style="@style/Akun.Text.GroupHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_lg"
+            android:text="@string/section_vault_backup" />
+
+        <LinearLayout
+            android:id="@+id/cardSettingsVault"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_group_container"
+            android:orientation="vertical">
+
+            <!-- Export encrypted backup -->
+            <LinearLayout
+                android:id="@+id/rowExportVault"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_export"
+                    app:badgeTone="accent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_export_backup" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Change master passphrase -->
+            <LinearLayout
+                android:id="@+id/rowChangePassphrase"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_key_change"
+                    app:badgeTone="warn" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_change_passphrase" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Wipe local vault -->
+            <LinearLayout
+                android:id="@+id/rowWipeVault"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_md"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_trash"
+                    app:badgeTone="urgent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_wipe_vault"
+                    android:textColor="@color/akun_status_urgent" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Inline status feedback line (zero celebratory Toasts per Gate 16) -->
+        <TextView
+            android:id="@+id/txtSettingsStatus"
+            style="@style/Akun.Text.Meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_md"
+            android:accessibilityLiveRegion="polite"
+            android:minHeight="@dimen/error_slot_min_height"
+            android:paddingStart="@dimen/space_md"
+            android:paddingEnd="@dimen/space_md"
+            android:textColor="@color/akun_status_ok" />
+    </LinearLayout>
+</ScrollView>

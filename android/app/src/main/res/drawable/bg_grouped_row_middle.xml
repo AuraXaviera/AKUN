@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/akun_paper_2" />
+            <stroke android:width="@dimen/focus_stroke" android:color="@color/akun_focus_ring" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <layer-list>
+            <item android:top="-1dp" android:bottom="-1dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/akun_row_pressed" />
+                    <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_hovered="true">
+        <layer-list>
+            <item android:top="-1dp" android:bottom="-1dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/akun_row_pressed" />
+                    <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item android:top="-1dp" android:bottom="-1dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/akun_paper_2" />
+                    <stroke android:width="@dimen/hairline" android:color="@color/akun_rule_subtle" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>
