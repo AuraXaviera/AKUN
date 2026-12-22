@@ -4,9 +4,9 @@
 **Status:** Locked Contract for Parallel Implementation (`ui-components` + `ui-screens`)  
 **Target Codebase:** `d:\Pribadi\Project\AKUN\android`  
 **Design Authorities Reconciled:**
-1. **Emil Kowalski Design Engineering Skills** (installed under `C:\Users\Administrator\.gemini\config\skills\`: `emil-design-eng`, `emil-apple-design`, `animate`, `animate-expo`, `gestures`, `choreograph`, `interrupt-ui`, `fix-layout-shift`, `break-ui`, `animation-performance`, `review-animations`, `mobile-native`).
-2. **Apple Human Interface Guidelines** (`C:\Users\Administrator\.gemini\config\skills\apple-design\`: `SKILL.md`, `references/tokens.md`, `assets/apple-style.css`, `buttons.md`, `toggles.md`, `segmented-controls.md`, `sheets.md`, `lists-and-tables.md`, `text-fields.md`, `color.md`, `dark-mode.md`, `motion.md`, `typography.md`, `tab-bars.md`, `search-fields.md`).
-3. **Hallmark v2.0.0 Floor & Footprint Budget** (`C:\Users\Administrator\.gemini\config\skills\hallmark\SKILL.md`, `02_UI_DESIGN_HALLMARK.md`, `android/app/build.gradle.kts` `verifyHallmarkTokens`, `HallmarkAppleHigAuditTest.kt`).
+1. **Emil Kowalski Design Engineering Skills** (`emil-design-eng`, `emil-apple-design`, `animate`, `animate-expo`, `gestures`, `choreograph`, `interrupt-ui`, `fix-layout-shift`, `break-ui`, `animation-performance`, `review-animations`, `mobile-native`).
+2. **Apple Human Interface Guidelines** (`apple-design`: `SKILL.md`, `references/tokens.md`, `assets/apple-style.css`, `buttons.md`, `toggles.md`, `segmented-controls.md`, `sheets.md`, `lists-and-tables.md`, `text-fields.md`, `color.md`, `dark-mode.md`, `motion.md`, `typography.md`, `tab-bars.md`, `search-fields.md`).
+3. **Hallmark v2.0.0 Floor & Footprint Budget** (`hallmark\SKILL.md`, `02_UI_DESIGN_HALLMARK.md`, `android/app/build.gradle.kts` `verifyHallmarkTokens`, `HallmarkAppleHigAuditTest.kt`).
 
 ---
 

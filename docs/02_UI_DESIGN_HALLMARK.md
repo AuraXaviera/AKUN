@@ -3,7 +3,7 @@
 **Document ID:** `02_UI_DESIGN_HALLMARK.md`  
 **Scope:** Requirement R1 (Minimalist iOS-Style Android UI System, Tokens, 7 Screen Flows & Android Anti-Slop Gates)  
 **Framework Target:** Native Android Views + `ViewBinding` + `RecyclerView` + `SpringAnimation` (Zero `com.google.android.material`)  
-**Design Governance:** Dual-skill baseline — **Hallmark v2.0.0** (`C:\Users\Administrator\.gemini\config\skills\hallmark\SKILL.md`) anti-slop Floor + **Apple Design Skill (`dickwu/apple-design-skill`)** (`C:\Users\Administrator\.gemini\config\skills\apple-design\SKILL.md`) Apple HIG 5-lens review & iOS ergonomics  
+**Design Governance:** Dual-skill baseline — **Hallmark v2.0.0** (`hallmark\SKILL.md`) anti-slop Floor + **Apple Design Skill (`dickwu/apple-design-skill`)** (`apple-design\SKILL.md`) Apple HIG 5-lens review & iOS ergonomics  
 **Phase:** Active Specification (Implementation `M0`–`M6`)
 
 ---
