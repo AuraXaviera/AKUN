@@ -1,8 +1,10 @@
+<p align="center"><img src="docs/images/banner.svg" alt="AKUN: an offline, encrypted vault for Android" width="100%"></p>
+
 # AKUN
 
-An offline, encrypted vault for Android. It keeps passwords, eSIM and VPN records, notes and subscriptions in one place, and reminds you before something expires.
+AKUN keeps passwords, eSIM and VPN records, notes and subscriptions in one place, and reminds you before something expires.
 
-*Bahasa Indonesia ada [di bawah](#bahasa-indonesia).*
+**[Download the APK](https://github.com/AuraXaviera/AKUN/releases)** · [Build it yourself](#build) · [Design documents](docs/README.md) · [Bahasa Indonesia](#bahasa-indonesia)
 
 ## What it does
 
@@ -12,9 +14,15 @@ An offline, encrypted vault for Android. It keeps passwords, eSIM and VPN record
 - **Warns you in time.** Reminders keep working while the vault is locked, without showing which service is about to expire.
 - **Talks to your PC over USB.** An optional command-line tool imports browser and Bitwarden exports, and lets local AI tools save records through MCP. You turn the connection on yourself, and reading secrets is off by default.
 
-## Status
+## Install
 
-Version 0.1.0, a personal project. There is no download yet, so you need to build it yourself. The biometric and background-limit checks still need a manual run on a real device, as listed in the [verification plan](docs/05_IMPLEMENTATION_AND_VERIFICATION_PLAN.md).
+You need Android 8.0 or later.
+
+1. Open [Releases](https://github.com/AuraXaviera/AKUN/releases) and download the APK. Most phones need the `arm64-v8a` file.
+2. Open it on the phone. Android will ask you to allow installs from your browser or file manager.
+3. Choose a passphrase of at least 10 characters.
+
+Version 0.1.0 is an early release of a personal project. Fingerprint unlock and background reminders still need testing on real phones, as listed in the [verification plan](docs/05_IMPLEMENTATION_AND_VERIFICATION_PLAN.md).
 
 **There is no way to recover a forgotten passphrase.** Export a backup from Settings and keep it somewhere safe.
 
@@ -80,4 +88,4 @@ The design documents are in [docs](docs/README.md).
 
 AKUN adalah brankas terenkripsi untuk Android yang bekerja sepenuhnya offline. Aplikasi ini menyimpan kata sandi, data eSIM dan VPN, catatan, serta langganan, lalu mengingatkan Anda sebelum masa berlakunya habis.
 
-Aplikasinya tidak meminta izin internet. Belum ada APK siap unduh, jadi untuk sekarang Anda perlu membuatnya sendiri dengan langkah di atas. Kata sandi utama yang terlupa tidak bisa dipulihkan, jadi simpan cadangan di tempat yang aman.
+Aplikasinya tidak meminta izin internet. APK-nya bisa diunduh di [halaman rilis](https://github.com/AuraXaviera/AKUN/releases). Kebanyakan HP memakai file `arm64-v8a`. Kata sandi utama yang terlupa tidak bisa dipulihkan, jadi simpan cadangan di tempat yang aman.
