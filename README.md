@@ -72,6 +72,10 @@ A password export is a plain text file. Delete it once the import is done.
 
 The design documents are in [docs](docs/README.md).
 
+## License
+
+[MIT](LICENSE)
+
 ## Bahasa Indonesia
 
 AKUN adalah brankas terenkripsi untuk Android yang bekerja sepenuhnya offline. Aplikasi ini menyimpan kata sandi, data eSIM dan VPN, catatan, serta langganan, lalu mengingatkan Anda sebelum masa berlakunya habis.
