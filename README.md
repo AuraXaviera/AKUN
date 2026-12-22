@@ -1,64 +1,93 @@
-<p align="center"><img src="docs/images/banner.svg" alt="AKUN: an offline, encrypted vault for Android" width="100%"></p>
+<div align="center">
 
-# AKUN
+<img src="docs/images/banner.png" alt="AKUN: passwords, eSIMs, VPNs and subscriptions in one encrypted vault that never goes online" width="100%">
 
-AKUN keeps passwords, eSIM and VPN records, notes and subscriptions in one place, and reminds you before something expires.
+<br>
 
-**[Download the APK](https://github.com/AuraXaviera/AKUN/releases)** · [Build it yourself](#build) · [Design documents](docs/README.md) · [Bahasa Indonesia](#bahasa-indonesia)
+**🌐 English** &nbsp;•&nbsp; [🇮🇩 Bahasa Indonesia](docs/README.id.md)
 
-## What it does
+[![Release](https://img.shields.io/github/v/release/AuraXaviera/AKUN?include_prereleases&style=for-the-badge&logo=github&label=Release&color=38BDF8&labelColor=0F172A)](https://github.com/AuraXaviera/AKUN/releases)
+[![Downloads](https://img.shields.io/github/downloads/AuraXaviera/AKUN/total?style=for-the-badge&logo=github&label=Downloads&color=34D399&labelColor=0F172A)](https://github.com/AuraXaviera/AKUN/releases)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-A3E635?style=for-the-badge&logo=android&logoColor=white&labelColor=0F172A)](#download)
+[![Kotlin](https://img.shields.io/badge/App-Kotlin-818CF8?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=0F172A)](#how-it-is-built)
+[![Rust](https://img.shields.io/badge/Core-Rust-F5B841?style=for-the-badge&logo=rust&logoColor=white&labelColor=0F172A)](#how-it-is-built)
+[![License](https://img.shields.io/github/license/AuraXaviera/AKUN?style=for-the-badge&label=License&color=F43F5E&labelColor=0F172A)](LICENSE)
 
-- **Stays offline.** The app does not request Android's internet permission, so it has no way to upload your data.
-- **Encrypts everything.** Your passphrase is stretched with Argon2id, and the vault is sealed with XChaCha20-Poly1305. The decrypted database only ever exists in memory.
-- **Links related records.** An eSIM can point to the account it belongs to, and a VPN plan to the login that pays for it.
-- **Warns you in time.** Reminders keep working while the vault is locked, without showing which service is about to expire.
-- **Talks to your PC over USB.** An optional command-line tool imports browser and Bitwarden exports, and lets local AI tools save records through MCP. You turn the connection on yourself, and reading secrets is off by default.
+**An encrypted vault for Android that works without the internet**<br>
+Passwords, eSIMs, VPN plans, subscriptions and notes, with reminders before anything runs out.
 
-## Install
+[Download](#download) &nbsp;•&nbsp; [Screens](#screens) &nbsp;•&nbsp; [Features](#features) &nbsp;•&nbsp; [Security](#security) &nbsp;•&nbsp; [PC tool](#pc-tool) &nbsp;•&nbsp; [Build](#build)
 
-You need Android 8.0 or later.
+</div>
 
-1. Open [Releases](https://github.com/AuraXaviera/AKUN/releases) and download the APK. Most phones need the `arm64-v8a` file.
-2. Open it on the phone. Android will ask you to allow installs from your browser or file manager.
-3. Choose a passphrase of at least 10 characters.
+---
 
-Version 0.1.0 is an early release of a personal project. Fingerprint unlock and background reminders still need testing on real phones, as listed in the [verification plan](docs/05_IMPLEMENTATION_AND_VERIFICATION_PLAN.md).
+## Download
 
-**There is no way to recover a forgotten passphrase.** Export a backup from Settings and keep it somewhere safe.
+| Device | File | Download |
+| :--- | :--- | :--- |
+| 📱 **Android phone** | `arm64-v8a`, 2.8 MB | [**Download APK**](https://github.com/AuraXaviera/AKUN/releases/download/v0.1.0/AKUN-0.1.0-arm64-v8a.apk) |
+| 🖥️ **Emulator** | `x86_64`, 3.1 MB | [Download APK](https://github.com/AuraXaviera/AKUN/releases/download/v0.1.0/AKUN-0.1.0-x86_64.apk) |
 
-## Build
+Open the file on your phone, allow the install when Android asks, then choose a passphrase of at least 10 characters.
 
-You need Windows with PowerShell, Rust with the `aarch64-linux-android` and `x86_64-linux-android` targets, the Android SDK and NDK, and a JDK. Run these from the repository root:
+> [!WARNING]
+> **A forgotten passphrase cannot be recovered.** Export a backup from Settings and keep it somewhere safe.
 
-```powershell
-./scripts/build-rust-android.ps1
-```
+> [!NOTE]
+> Version 0.1.0 is an early release. Fingerprint unlock and background reminders still need testing on real phones, so keep a second copy of anything important.
 
-```powershell
-cd android; ./gradlew :app:assembleRelease
-```
+---
 
-Without your own signing key, the APK is signed with the debug key, which is only suitable for testing. The [technical overview](docs/README.md#2-status-build--use) explains how to add one.
+## Screens
 
-To run the Rust tests:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-dark.png">
+  <img src="docs/images/showcase-light.png" alt="Four AKUN screens: the vault list, a login with its linked eSIM and VPN, upcoming renewals, and the PC bridge" width="100%">
+</picture>
 
-```powershell
-cd rust; cargo test --workspace
-```
+<p align="center"><sub>The app's own screens, drawn with sample data.</sub></p>
+
+---
+
+## Features
+
+- **One list for everything.** Search and filter logins, eSIMs, VPN plans, subscriptions and notes.
+- **Linked records.** Open an email account and see which eSIM or VPN depends on it.
+- **Reminders that respect your privacy.** They keep working while the vault is locked, and do not reveal which service is about to expire.
+- **Light and dark themes.** The app follows your phone.
+- **Import from your PC.** Bring in browser and Bitwarden exports over USB.
+
+---
+
+## Security
+
+| Protection | How it works |
+| :--- | :--- |
+| **No internet access** | The app does not request Android's internet permission |
+| **Passphrase** | Stretched with Argon2id, using 64 MiB of memory |
+| **Vault file** | Encrypted with XChaCha20-Poly1305 |
+| **Open data** | The decrypted database exists only in memory |
+| **Screen** | Screenshots are blocked unless you allow them |
+| **Leaving the app** | Locks after 2 minutes in the background by default |
+| **Copied passwords** | Cleared from the clipboard after 30 seconds by default |
+
+---
 
 ## PC tool
 
-Build it with `cargo build -p akun-mcp --release` inside `rust/`. Then:
+An optional command-line tool talks to the phone over USB. It can import passwords, and lets local AI tools save records through MCP. The connection is off until you turn it on, and reading secrets needs separate permission.
 
-1. Turn on USB debugging on the phone and connect it.
-2. Turn on the USB bridge in the app.
-3. Forward the connection with `adb`:
+<details>
+<summary><strong>Set it up</strong></summary>
+
+<br>
+
+Build it with `cargo build -p akun-mcp --release` inside `rust/`. Turn on USB debugging, connect the phone, turn on the bridge in AKUN, then run:
 
 ```powershell
 adb forward tcp:18492 localabstract:akun_bridge_v1
 ```
-
-After that you can use:
 
 | Command | What it does |
 | :--- | :--- |
@@ -69,6 +98,10 @@ After that you can use:
 
 A password export is a plain text file. Delete it once the import is done.
 
+</details>
+
+---
+
 ## How it is built
 
 | Part | Written in | Job |
@@ -78,14 +111,34 @@ A password export is a plain text file. Delete it once the import is done.
 | `rust/akun-ffi` | Rust | Connects the app to the core |
 | `rust/akun-mcp` | Rust | The PC tool |
 
-The design documents are in [docs](docs/README.md).
+The full design is in the [technical documents](docs/README.md).
 
-## License
+---
 
-[MIT](LICENSE)
+## Build
 
-## Bahasa Indonesia
+<details>
+<summary><strong>Build the app yourself</strong></summary>
 
-AKUN adalah brankas terenkripsi untuk Android yang bekerja sepenuhnya offline. Aplikasi ini menyimpan kata sandi, data eSIM dan VPN, catatan, serta langganan, lalu mengingatkan Anda sebelum masa berlakunya habis.
+<br>
 
-Aplikasinya tidak meminta izin internet. APK-nya bisa diunduh di [halaman rilis](https://github.com/AuraXaviera/AKUN/releases). Kebanyakan HP memakai file `arm64-v8a`. Kata sandi utama yang terlupa tidak bisa dipulihkan, jadi simpan cadangan di tempat yang aman.
+You need Windows with PowerShell, Rust with the `aarch64-linux-android` and `x86_64-linux-android` targets, the Android SDK and NDK, and a JDK. Run these from the repository root:
+
+```powershell
+./scripts/build-rust-android.ps1
+cd android; ./gradlew :app:assembleRelease
+```
+
+Without your own signing key, the APK is signed with the debug key, which is only suitable for testing. The [technical overview](docs/README.md#2-status-build--use) explains how to add one.
+
+Run the Rust tests with `cargo test --workspace` inside `rust/`.
+
+</details>
+
+---
+
+<div align="center">
+
+Found a bug? [Open an issue](https://github.com/AuraXaviera/AKUN/issues). &nbsp;•&nbsp; Released under the [MIT License](LICENSE).
+
+</div>
