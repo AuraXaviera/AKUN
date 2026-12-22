@@ -12,9 +12,9 @@ pub fn mcp_tools_list() -> Value {
             "description": "Save or merge an email/username and password into AKUN. Performs Safe Non-Destructive Merge on empty local fields (such as link_esim stubs) and queues conflicts rather than silently overwriting.",
             "inputSchema": {
                 "type": "object",
-                "required": ["idempotency_key", "service_name", "email_or_username"],
+                "required": ["service_name", "email_or_username"],
                 "properties": {
-                    "idempotency_key": { "type": "string" },
+                    "idempotency_key": { "type": "string", "description": "Optional. Use a new value for every intended change; reuse it only to retry the same call." },
                     "service_name": { "type": "string" },
                     "service_domain": { "type": "string" },
                     "email_or_username": { "type": "string" },
@@ -33,10 +33,10 @@ pub fn mcp_tools_list() -> Value {
             "description": "Record an eSIM phone number (for example by.U) and link it to its associated Gmail or account credential (auto-stubbing the credential if missing).",
             "inputSchema": {
                 "type": "object",
-                "required": ["idempotency_key", "phone_number_e164", "carrier_name"],
+                "required": ["phone_number_e164", "carrier_name"],
                 "properties": {
-                    "idempotency_key": { "type": "string" },
-                    "phone_number_e164": { "type": "string" },
+                    "idempotency_key": { "type": "string", "description": "Optional. Use a new value for every intended change; reuse it only to retry the same call." },
+                    "phone_number_e164": { "type": "string", "description": "International format with country code, for example +628515550199." },
                     "carrier_name": { "type": "string" },
                     "linked_email": { "type": "string" },
                     "iccid": { "type": "string" },
@@ -47,6 +47,7 @@ pub fn mcp_tools_list() -> Value {
                     "expiry_local_date": { "type": "string" },
                     "grace_days": { "type": "integer" },
                     "notes": { "type": "string" },
+                    "record_id": { "type": "string" },
                     "base_revision": { "type": "integer" }
                 }
             }
@@ -56,9 +57,9 @@ pub fn mcp_tools_list() -> Value {
             "description": "Save a VPN/Proxy plan (for example Ghost VPN) or general subscription linked to an account email with duration or expiry date for local Android expiry reminders.",
             "inputSchema": {
                 "type": "object",
-                "required": ["idempotency_key", "kind", "provider_name", "started_at_utc"],
+                "required": ["kind", "provider_name", "started_at_utc"],
                 "properties": {
-                    "idempotency_key": { "type": "string" },
+                    "idempotency_key": { "type": "string", "description": "Optional. Use a new value for every intended change; reuse it only to retry the same call." },
                     "kind": { "type": "string", "enum": ["vpn_proxy", "subscription"] },
                     "provider_name": { "type": "string" },
                     "linked_email": { "type": "string" },
@@ -83,9 +84,9 @@ pub fn mcp_tools_list() -> Value {
             "description": "Save an encrypted personal note into AKUN.",
             "inputSchema": {
                 "type": "object",
-                "required": ["idempotency_key", "title", "body"],
+                "required": ["title", "body"],
                 "properties": {
-                    "idempotency_key": { "type": "string" },
+                    "idempotency_key": { "type": "string", "description": "Optional. Use a new value for every intended change; reuse it only to retry the same call." },
                     "record_id": { "type": "string" },
                     "title": { "type": "string" },
                     "body": { "type": "string" },
@@ -104,7 +105,7 @@ pub fn mcp_tools_list() -> Value {
                     "record_type": { "type": "string", "enum": ["note", "credential", "esim", "vpn_proxy", "subscription"] },
                     "query": { "type": "string" },
                     "tag": { "type": "string" },
-                    "limit": { "type": "integer" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
                     "offset": { "type": "integer" }
                 }
             }

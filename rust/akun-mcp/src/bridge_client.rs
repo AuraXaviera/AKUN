@@ -4,6 +4,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use akun_core::crypto::bridge_channel::{is_sealed, open_body, seal_body, Direction, Exchange};
 use akun_core::crypto::hmac_auth::{hex_encode, sha256_hex, sign_bridge_request};
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64_URL};
 use base64::Engine;
@@ -11,7 +12,20 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use crate::secret_store;
+
+/// On-disk form of `PairConfig`. Exactly one of the two secret fields is set.
+#[derive(Serialize, Deserialize)]
+struct StoredConfig {
+    client_id: String,
+    port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hmac_secret_protected_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hmac_secret_b64: Option<String>,
+}
+
+#[derive(Clone)]
 pub struct PairConfig {
     pub client_id: String,
     pub hmac_secret_b64: String,
@@ -34,15 +48,44 @@ impl PairConfig {
                 path.display()
             )
         })?;
-        serde_json::from_str(&raw).map_err(|e| format!("Invalid bridge config JSON: {}", e))
+        let stored: StoredConfig =
+            serde_json::from_str(&raw).map_err(|e| format!("Invalid bridge config JSON: {}", e))?;
+        let was_plaintext = stored.hmac_secret_b64.is_some();
+        let hmac_secret_b64 = match (stored.hmac_secret_protected_b64, stored.hmac_secret_b64) {
+            (Some(sealed), _) => B64
+                .decode(sealed)
+                .ok()
+                .and_then(|b| secret_store::unprotect(&b))
+                .and_then(|b| String::from_utf8(b).ok())
+                .ok_or("The pairing secret belongs to another Windows user or PC. Pair this PC again inside AKUN.")?,
+            (None, Some(plain)) => plain,
+            (None, None) => return Err("Bridge config has no pairing secret. Pair this PC again inside AKUN.".into()),
+        };
+        let cfg = Self {
+            client_id: stored.client_id,
+            hmac_secret_b64,
+            port: stored.port,
+        };
+        if was_plaintext {
+            // Written by an older version. Protecting it is best effort; the config still works.
+            let _ = cfg.save(path);
+        }
+        Ok(cfg)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Cannot create config dir: {}", e))?;
         }
-        let data = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, data).map_err(|e| format!("Cannot write bridge config: {}", e))
+        let protected = secret_store::protect(self.hmac_secret_b64.as_bytes()).map(|b| B64.encode(b));
+        let stored = StoredConfig {
+            client_id: self.client_id.clone(),
+            port: self.port,
+            hmac_secret_b64: protected.is_none().then(|| self.hmac_secret_b64.clone()),
+            hmac_secret_protected_b64: protected,
+        };
+        let data = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
+        secret_store::write_private(path, &data).map_err(|e| format!("Cannot write bridge config: {}", e))
     }
 
     pub fn from_pairing_uri(uri: &str) -> Result<Self, String> {
@@ -93,7 +136,7 @@ impl BridgeClient {
             .map_err(|_| json!({"code": "CONFIG_ERROR", "message": "Invalid base64 hmac_secret in config."}))?;
 
         let req_id = format!("mcp-{}", now_utc_ms());
-        let body = json!({
+        let plain_body = json!({
             "jsonrpc": "2.0",
             "id": req_id,
             "method": method,
@@ -105,6 +148,14 @@ impl BridgeClient {
         let mut nonce_bytes = [0u8; 16];
         OsRng.fill_bytes(&mut nonce_bytes);
         let nonce_hex = hex_encode(&nonce_bytes);
+        let exchange = Exchange {
+            client_id: &self.config.client_id,
+            timestamp_utc: ts,
+            nonce: &nonce_hex,
+        };
+        // Any app on the phone can claim the bridge socket name, so nothing readable is sent.
+        let body = seal_body(&secret_bytes, Direction::Request, exchange, &plain_body)
+            .map_err(|e| json!({"code": e.code(), "message": e.message()}))?;
         let body_sha = sha256_hex(body.as_bytes());
         let sig = sign_bridge_request(&secret_bytes, ts, &nonce_hex, &self.config.client_id, &body_sha);
 
@@ -185,15 +236,31 @@ impl BridgeClient {
             let _ = reader.read_to_end(&mut resp_bytes);
         }
 
-        let parsed: Value = serde_json::from_slice(&resp_bytes).map_err(|e| {
+        let protocol_error = |e: serde_json::Error| {
             json!({"code": "BRIDGE_PROTOCOL_ERROR", "message": format!("Invalid JSON response from bridge: {}", e)})
-        })?;
+        };
+        let mut parsed: Value = serde_json::from_slice(&resp_bytes).map_err(protocol_error)?;
+        if is_sealed(&parsed) {
+            let plain = open_body(&secret_bytes, Direction::Response, exchange, &parsed)
+                .map_err(|_| unverified_phone())?;
+            parsed = serde_json::from_str(&plain).map_err(protocol_error)?;
+        } else if parsed.get("error").is_none() {
+            // Only a refusal sent before authentication may arrive unencrypted.
+            return Err(unverified_phone());
+        }
 
         if let Some(err) = parsed.get("error") {
             return Err(err.clone());
         }
         Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
     }
+}
+
+fn unverified_phone() -> Value {
+    json!({
+        "code": "BRIDGE_PEER_UNVERIFIED",
+        "message": "The answer did not come from the paired AKUN app. Another app may be using the bridge socket."
+    })
 }
 
 pub fn now_utc_sec() -> i64 {

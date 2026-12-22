@@ -4,16 +4,17 @@ pub mod secret_jni;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use akun_core::error::{AkunError, AkunResult};
-use akun_core::expiry::policy::evaluate_locked_manifest;
 use akun_core::model::{
     BridgeRequestContext, ConflictResolutionRequest, ExpiryAckAction, QueryFilter, SourceOrigin,
     UpsertRecordRequest,
 };
 use akun_core::sync::rpc::{handle_bridge_rpc, manage_bridge_peers, RateLimiter, ReplayNonceCache};
-use akun_core::vault::session::{init_env, vault_exists, VaultSession};
+use akun_core::vault::session::{
+    init_env, sweep_reminder_manifest, vault_exists, UnlockSummary, VaultSession,
+};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
@@ -38,8 +39,16 @@ struct CoreState {
 static CORE_STATE: OnceLock<Mutex<CoreState>> = OnceLock::new();
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
 
-fn state_lock() -> &'static Mutex<CoreState> {
-    CORE_STATE.get_or_init(|| Mutex::new(CoreState::default()))
+/// Locks the core state. If a panic interrupted an earlier call, the open session may be half
+/// updated, so it is dropped: the vault fails closed (locked) instead of staying unusable.
+fn state_lock() -> MutexGuard<'static, CoreState> {
+    let mutex = CORE_STATE.get_or_init(|| Mutex::new(CoreState::default()));
+    mutex.lock().unwrap_or_else(|poisoned| {
+        mutex.clear_poison();
+        let mut guard = poisoned.into_inner();
+        guard.active = None;
+        guard
+    })
 }
 
 fn next_handle() -> i64 {
@@ -79,9 +88,7 @@ where
     if handle <= 0 {
         return Err(AkunError::VaultLocked("Vault is locked.".into()));
     }
-    let mut guard = state_lock()
-        .lock()
-        .map_err(|_| AkunError::InternalPanicPrevented("State lock poisoned.".into()))?;
+    let mut guard = state_lock();
     match guard.active.as_mut() {
         Some(active) if active.handle == handle => f(&mut active.session),
         Some(_) => Err(AkunError::InvalidHandle(
@@ -94,6 +101,33 @@ where
 // =========================================================================
 // Pure-Rust testable dispatch layer (called by JNI and unit tests FFI-01..04)
 // =========================================================================
+
+/// Applies to new passphrases only, so existing vaults always stay openable.
+pub const MIN_PASSPHRASE_CHARS: usize = 10;
+
+fn require_strong_passphrase(passphrase: &[u8]) -> AkunResult<()> {
+    let chars = std::str::from_utf8(passphrase).map_or(0, |s| s.chars().count());
+    if chars < MIN_PASSPHRASE_CHARS {
+        return Err(AkunError::InvalidPassphrase(format!(
+            "Use at least {} characters for your master passphrase.",
+            MIN_PASSPHRASE_CHARS
+        )));
+    }
+    Ok(())
+}
+
+fn activate(guard: &mut CoreState, session: VaultSession, summary: UnlockSummary) -> Value {
+    let handle = next_handle();
+    guard.active = Some(ActiveSession { handle, session });
+    json!({
+        "handle": handle,
+        "pending_sealed_count": summary.pending_sealed_count,
+        "pending_conflicts": summary.pending_conflicts,
+        "warning": summary.warning,
+        "sealed_pub_b64": summary.sealed_pub_b64,
+        "biometric_flag_set": summary.biometric_flag_set
+    })
+}
 
 pub fn core_init_env(vault_dir: &str) -> Vec<u8> {
     guard_json(|| {
@@ -113,13 +147,12 @@ pub fn core_create_vault(
     local_offset_minutes: i32,
 ) -> Vec<u8> {
     guard_json(|| {
+        require_strong_passphrase(passphrase)?;
+        let mut guard = state_lock();
         let session =
             VaultSession::create(Path::new(vault_dir), passphrase, now_utc_ms, local_offset_minutes)?;
         let pub_b64 = base64_encode_pub(&session.header.sealed_pub);
         let handle = next_handle();
-        let mut guard = state_lock()
-            .lock()
-            .map_err(|_| AkunError::InternalPanicPrevented("State lock poisoned.".into()))?;
         guard.active = Some(ActiveSession { handle, session });
         Ok(json!({
             "handle": handle,
@@ -128,6 +161,9 @@ pub fn core_create_vault(
     })
 }
 
+// Unlocking applies and then deletes `sealed_inbox.akun`. The state lock is held for the whole
+// step, so the bridge cannot append a write to a queue that is about to be removed.
+
 pub fn core_unlock_with_passphrase(
     vault_dir: &str,
     passphrase: &[u8],
@@ -135,25 +171,14 @@ pub fn core_unlock_with_passphrase(
     local_offset_minutes: i32,
 ) -> Vec<u8> {
     guard_json(|| {
+        let mut guard = state_lock();
         let (session, summary) = VaultSession::unlock_with_passphrase(
             Path::new(vault_dir),
             passphrase,
             now_utc_ms,
             local_offset_minutes,
         )?;
-        let handle = next_handle();
-        let mut guard = state_lock()
-            .lock()
-            .map_err(|_| AkunError::InternalPanicPrevented("State lock poisoned.".into()))?;
-        guard.active = Some(ActiveSession { handle, session });
-        Ok(json!({
-            "handle": handle,
-            "pending_sealed_count": summary.pending_sealed_count,
-            "pending_conflicts": summary.pending_conflicts,
-            "warning": summary.warning,
-            "sealed_pub_b64": summary.sealed_pub_b64,
-            "biometric_flag_set": summary.biometric_flag_set
-        }))
+        Ok(activate(&mut guard, session, summary))
     })
 }
 
@@ -164,25 +189,34 @@ pub fn core_unlock_with_dek(
     local_offset_minutes: i32,
 ) -> Vec<u8> {
     guard_json(|| {
+        let mut guard = state_lock();
         let (session, summary) = VaultSession::unlock_with_dek(
             Path::new(vault_dir),
             dek,
             now_utc_ms,
             local_offset_minutes,
         )?;
-        let handle = next_handle();
-        let mut guard = state_lock()
-            .lock()
-            .map_err(|_| AkunError::InternalPanicPrevented("State lock poisoned.".into()))?;
-        guard.active = Some(ActiveSession { handle, session });
-        Ok(json!({
-            "handle": handle,
-            "pending_sealed_count": summary.pending_sealed_count,
-            "pending_conflicts": summary.pending_conflicts,
-            "warning": summary.warning,
-            "sealed_pub_b64": summary.sealed_pub_b64,
-            "biometric_flag_set": summary.biometric_flag_set
-        }))
+        Ok(activate(&mut guard, session, summary))
+    })
+}
+
+pub fn core_import_vault(
+    vault_dir: &str,
+    backup: &[u8],
+    passphrase: &[u8],
+    now_utc_ms: i64,
+    local_offset_minutes: i32,
+) -> Vec<u8> {
+    guard_json(|| {
+        let mut guard = state_lock();
+        let (session, summary) = VaultSession::import_backup(
+            Path::new(vault_dir),
+            backup,
+            passphrase,
+            now_utc_ms,
+            local_offset_minutes,
+        )?;
+        Ok(activate(&mut guard, session, summary))
     })
 }
 
@@ -202,6 +236,7 @@ pub fn core_change_passphrase(
     new_passphrase: &[u8],
 ) -> Vec<u8> {
     guard_json(|| {
+        require_strong_passphrase(new_passphrase)?;
         with_session(handle, |sess| {
             sess.change_passphrase(old_passphrase, new_passphrase)?;
             Ok(json!({ "changed": true }))
@@ -211,9 +246,7 @@ pub fn core_change_passphrase(
 
 pub fn core_lock(handle: i64) -> Vec<u8> {
     guard_json(|| {
-        let mut guard = state_lock()
-            .lock()
-            .map_err(|_| AkunError::InternalPanicPrevented("State lock poisoned.".into()))?;
+        let mut guard = state_lock();
         if let Some(active) = guard.active.as_ref() {
             if handle <= 0 || active.handle == handle {
                 guard.active = None;
@@ -221,28 +254,6 @@ pub fn core_lock(handle: i64) -> Vec<u8> {
         }
         Ok(json!({ "locked": true }))
     })
-}
-
-pub fn core_auto_lock_if_expired(handle: i64, now_utc_ms: i64) -> bool {
-    catch_unwind(|| {
-        let Ok(mut guard) = state_lock().lock() else {
-            return true;
-        };
-        let should_lock = match guard.active.as_ref() {
-            Some(active) if active.handle == handle => active.session.is_auto_lock_expired(now_utc_ms),
-            _ => return true,
-        };
-        if should_lock {
-            guard.active = None;
-            true
-        } else {
-            if let Some(active) = guard.active.as_mut() {
-                active.session.touch_activity(now_utc_ms);
-            }
-            false
-        }
-    })
-    .unwrap_or(true)
 }
 
 pub fn core_query_records(handle: i64, filter_json: &str) -> Vec<u8> {
@@ -313,11 +324,17 @@ pub fn core_upsert_record(
     })
 }
 
-pub fn core_delete_record(handle: i64, record_id: &str, hard_delete: bool) -> Vec<u8> {
+pub fn core_delete_record(
+    handle: i64,
+    record_id: &str,
+    hard_delete: bool,
+    now_utc_ms: i64,
+    local_offset_minutes: i32,
+) -> Vec<u8> {
     guard_json(|| {
         with_session(handle, |sess| {
-            let now_ms = sess.last_activity_utc_ms;
-            sess.delete_record(record_id, hard_delete, now_ms, 0)?;
+            sess.touch_activity(now_utc_ms);
+            sess.delete_record(record_id, hard_delete, now_utc_ms, local_offset_minutes)?;
             Ok(json!({ "deleted": true, "record_id": record_id, "hard_delete": hard_delete }))
         })
     })
@@ -368,16 +385,22 @@ pub fn core_reconcile_manifest(handle: i64, manifest_json: &str) -> Vec<u8> {
     guard_json(|| {
         with_session(handle, |sess| {
             let val: Value = serde_json::from_str(manifest_json).unwrap_or(Value::Null);
-            if let Some(ms) = val.get("auto_lock_timeout_ms").and_then(|v| v.as_i64()) {
-                sess.auto_lock_timeout_ms = if ms < 0 { None } else { Some(ms) };
-            }
             if let Some(bio) = val.get("biometric_flag_set").and_then(|v| v.as_bool()) {
                 sess.set_biometric_flag(bio)?;
             }
             if val.get("items").is_some() {
                 let now_ms = sess.last_activity_utc_ms;
-                let gen = sess.reconcile_manifest(manifest_json, now_ms)?;
+                let mut gen = sess.reconcile_manifest(manifest_json, now_ms)?;
                 sess.persist_vault_atomic()?;
+                // Rewrite the schedule right away, so changed lead days apply to the next alert.
+                if let (Some(date), Some(offset)) = (
+                    val.get("local_date_iso").and_then(|v| v.as_str()),
+                    val.get("local_offset_minutes").and_then(|v| v.as_i64()),
+                ) {
+                    gen = sess
+                        .write_reminder_manifest(date, offset as i32, now_ms)?
+                        .generation;
+                }
                 Ok(json!({ "reconciled": true, "generation": gen }))
             } else {
                 Ok(json!({ "reconciled": true, "generation": sess.manifest_generation }))
@@ -394,9 +417,7 @@ pub fn core_handle_bridge_rpc(
     guard_json(|| {
         let ctx: BridgeRequestContext = serde_json::from_str(bridge_context_json)
             .map_err(|_| AkunError::InvalidRpcRequest("Malformed bridgeContextJson.".into()))?;
-        let mut guard = state_lock()
-            .lock()
-            .map_err(|_| AkunError::InternalPanicPrevented("State lock poisoned.".into()))?;
+        let mut guard = state_lock();
         let CoreState {
             active,
             nonce_cache,
@@ -423,7 +444,8 @@ pub fn core_handle_bridge_rpc(
         }
         Ok(json!({
             "http_status": resp.http_status,
-            "jsonrpc_body": resp.jsonrpc_body
+            "jsonrpc_body": resp.jsonrpc_body,
+            "vault_changed": resp.vault_changed
         }))
     })
 }
@@ -436,37 +458,48 @@ pub fn core_drain_conflicts(handle: i64) -> Vec<u8> {
     guard_json(|| {
         with_session(handle, |sess| {
             let conflicts = sess.drain_conflicts()?;
-            Ok(json!({ "conflicts": conflicts }))
+            Ok(json!({ "conflicts": conflicts, "rejected": sess.list_rejected_ops()? }))
         })
     })
 }
 
-pub fn core_resolve_conflict(handle: i64, resolution_json: &str) -> Vec<u8> {
+pub fn core_resolve_conflict(
+    handle: i64,
+    resolution_json: &str,
+    now_utc_ms: i64,
+    local_offset_minutes: i32,
+) -> Vec<u8> {
     guard_json(|| {
         let req: ConflictResolutionRequest = serde_json::from_str(resolution_json)
             .map_err(|_| AkunError::InvalidRpcRequest("Malformed resolutionJson.".into()))?;
         with_session(handle, |sess| {
-            let now_ms = sess.last_activity_utc_ms;
-            let status = sess.resolve_conflict(&req, now_ms, 0)?;
+            sess.touch_activity(now_utc_ms);
+            let status = sess.resolve_conflict(&req, now_utc_ms, local_offset_minutes)?;
             Ok(json!({ "status": status, "conflict_id": req.conflict_id }))
         })
     })
 }
 
-pub fn core_evaluate_locked_manifest(
-    manifest_json: &str,
+pub fn core_sweep_reminders(
+    vault_dir: &str,
     local_date_iso: &str,
     local_offset_minutes: i32,
     now_utc_ms: i64,
 ) -> Vec<u8> {
     guard_json(|| {
-        let res = evaluate_locked_manifest(
-            manifest_json,
+        let mut guard = state_lock();
+        let res = sweep_reminder_manifest(
+            Path::new(vault_dir),
+            guard.active.as_mut().map(|a| &mut a.session),
             local_date_iso,
             local_offset_minutes,
             now_utc_ms,
         )?;
-        Ok(serde_json::to_value(res).unwrap_or(Value::Null))
+        Ok(json!({
+            "triggers_to_fire": res.triggers_to_fire,
+            "next_alarm_utc_ms": res.next_alarm_utc_ms,
+            "lockscreen_private": res.lockscreen_private
+        }))
     })
 }
 
@@ -497,7 +530,7 @@ fn base64_encode_pub(bytes: &[u8; 32]) -> String {
 }
 
 // =========================================================================
-// 22 JNI Entrypoints (id.pribadi.akun.core.AkunNative)
+// JNI Entrypoints (id.pribadi.akun.core.AkunNative)
 // =========================================================================
 
 #[no_mangle]
@@ -623,17 +656,26 @@ pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeLock(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeAutoLockIfExpired(
-    _env: JNIEnv,
+pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeImportVault(
+    mut env: JNIEnv,
     _class: JClass,
-    handle: jlong,
+    vault_dir: JString,
+    backup_bytes: JByteArray,
+    passphrase_bytes: JByteArray,
     now_utc_ms: jlong,
-) -> jboolean {
-    if core_auto_lock_if_expired(handle, now_utc_ms) {
-        JNI_TRUE
-    } else {
-        JNI_FALSE
-    }
+    local_offset_minutes: jint,
+) -> jbyteArray {
+    let out = match (
+        jstring_to_rust(&mut env, &vault_dir),
+        jbytearray_to_zeroizing(&env, &backup_bytes),
+        jbytearray_to_zeroizing(&env, &passphrase_bytes),
+    ) {
+        (Ok(dir), Ok(backup), Ok(pass)) => {
+            core_import_vault(&dir, &backup, &pass, now_utc_ms, local_offset_minutes)
+        }
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => json_err(&e),
+    };
+    bytes_to_jbytearray(&env, &out)
 }
 
 #[no_mangle]
@@ -710,9 +752,17 @@ pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeDeleteRecord(
     handle: jlong,
     record_id: JString,
     hard_delete: jboolean,
+    now_utc_ms: jlong,
+    local_offset_minutes: jint,
 ) -> jbyteArray {
     let out = match jstring_to_rust(&mut env, &record_id) {
-        Ok(rid) => core_delete_record(handle, &rid, hard_delete != JNI_FALSE),
+        Ok(rid) => core_delete_record(
+            handle,
+            &rid,
+            hard_delete != JNI_FALSE,
+            now_utc_ms,
+            local_offset_minutes,
+        ),
         Err(e) => json_err(&e),
     };
     bytes_to_jbytearray(&env, &out)
@@ -824,30 +874,30 @@ pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeResolveConflic
     _class: JClass,
     handle: jlong,
     resolution_json: JString,
+    now_utc_ms: jlong,
+    local_offset_minutes: jint,
 ) -> jbyteArray {
     let out = match jstring_to_rust(&mut env, &resolution_json) {
-        Ok(rj) => core_resolve_conflict(handle, &rj),
+        Ok(rj) => core_resolve_conflict(handle, &rj, now_utc_ms, local_offset_minutes),
         Err(e) => json_err(&e),
     };
     bytes_to_jbytearray(&env, &out)
 }
 
 #[no_mangle]
-pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeEvaluateLockedManifest(
+pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_nativeSweepReminders(
     mut env: JNIEnv,
     _class: JClass,
-    manifest_json: JString,
+    vault_dir: JString,
     local_date_iso: JString,
     local_offset_minutes: jint,
     now_utc_ms: jlong,
 ) -> jbyteArray {
     let out = match (
-        jstring_to_rust(&mut env, &manifest_json),
+        jstring_to_rust(&mut env, &vault_dir),
         jstring_to_rust(&mut env, &local_date_iso),
     ) {
-        (Ok(mj), Ok(ld)) => {
-            core_evaluate_locked_manifest(&mj, &ld, local_offset_minutes, now_utc_ms)
-        }
+        (Ok(dir), Ok(ld)) => core_sweep_reminders(&dir, &ld, local_offset_minutes, now_utc_ms),
         (Err(e), _) | (_, Err(e)) => json_err(&e),
     };
     bytes_to_jbytearray(&env, &out)
@@ -860,8 +910,13 @@ mod tests {
     use serde_json::Value;
     use tempfile::tempdir;
 
+    const NOW: i64 = 1_797_638_400_000;
+    /// The core keeps one global session, so tests that open a vault cannot overlap.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     #[test]
     fn ffi_02_and_03_binary_envelope_and_invalid_handle() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempdir().unwrap();
         let dir_s = dir.path().to_str().unwrap();
 
@@ -877,7 +932,7 @@ mod tests {
 
         // Create vault, upsert credential, verify binary secret envelope [0x00][bytes]
         let created: Value =
-            serde_json::from_slice(&core_create_vault(dir_s, b"Pass!9", 1_797_638_400_000, 420))
+            serde_json::from_slice(&core_create_vault(dir_s, b"Passphrase!9", 1_797_638_400_000, 420))
                 .unwrap();
         assert_eq!(created["ok"], true);
         let handle = created["data"]["handle"].as_i64().unwrap();
@@ -918,5 +973,42 @@ mod tests {
         assert_eq!(locked["ok"], true);
         let after_lock: Value = serde_json::from_slice(&core_query_records(handle, "{}")).unwrap();
         assert_eq!(after_lock["error"]["code"], "VAULT_LOCKED");
+    }
+    #[test]
+    fn a_panic_locks_the_vault_instead_of_bricking_the_core() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempdir().unwrap();
+        let dir_s = dir.path().to_str().unwrap();
+        let created: Value =
+            serde_json::from_slice(&core_create_vault(dir_s, b"Passphrase!9", NOW, 420)).unwrap();
+        let handle = created["data"]["handle"].as_i64().unwrap();
+
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let out = guard_json(|| with_session(handle, |_| -> AkunResult<Value> { panic!("boom") }));
+        std::panic::set_hook(hook);
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(out["error"]["code"], "INTERNAL_PANIC_PREVENTED");
+
+        let q: Value = serde_json::from_slice(&core_query_records(handle, "{}")).unwrap();
+        assert_eq!(q["error"]["code"], "VAULT_LOCKED");
+        let again: Value =
+            serde_json::from_slice(&core_unlock_with_passphrase(dir_s, b"Passphrase!9", NOW, 420))
+                .unwrap();
+        assert_eq!(again["ok"], true);
+    }
+
+    #[test]
+    fn short_passphrases_are_refused_for_new_vaults() {
+        let dir = tempdir().unwrap();
+        let out: Value = serde_json::from_slice(&core_create_vault(
+            dir.path().to_str().unwrap(),
+            b"short",
+            NOW,
+            0,
+        ))
+        .unwrap();
+        assert_eq!(out["error"]["code"], "INVALID_PASSPHRASE");
+        assert!(!core_vault_exists(dir.path().to_str().unwrap()));
     }
 }

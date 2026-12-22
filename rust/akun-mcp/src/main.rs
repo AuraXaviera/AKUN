@@ -1,4 +1,6 @@
 mod bridge_client;
+mod csv_import;
+mod secret_store;
 mod tools;
 
 use std::env;
@@ -6,7 +8,8 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
-use akun_core::crypto::hmac_auth::sha256_hex;
+use akun_core::crypto::hmac_auth::{hex_encode, sha256_hex};
+use akun_core::crypto::kdf::generate_random_bytes;
 use bridge_client::{now_utc_ms, BridgeClient, PairConfig};
 use serde_json::{json, Value};
 use tools::mcp_tools_list;
@@ -131,50 +134,52 @@ fn run_csv_sync(config_path: &PathBuf, port_override: Option<u16>, csv_path: &st
             std::process::exit(1);
         }
     };
-    let mut lines = content.lines();
-    let _header = lines.next();
-    let mut items = Vec::new();
-    for line in lines {
-        let cols: Vec<&str> = line.split(',').map(|c| c.trim().trim_matches('"')).collect();
-        if cols.len() < 4 {
-            continue;
+    let run_id = now_utc_ms();
+    let import = match csv_import::parse_password_csv(&content, &run_id.to_string()) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("Cannot import {}: {}", csv_path, e);
+            std::process::exit(1);
         }
-        // Standard Chrome/Edge CSV columns: name, url, username, password
-        let name = if cols[0].is_empty() { cols[1] } else { cols[0] };
-        let url = cols[1];
-        let user = cols[2];
-        let pass = cols[3];
-        if user.is_empty() {
-            continue;
-        }
-        let idem = format!("csv-{}", &sha256_hex(format!("{}|{}|{}", url, user, pass).as_bytes())[0..24]);
-        items.push(json!({
-            "op": "upsert_credential",
-            "params": {
-                "idempotency_key": idem,
-                "service_name": name,
-                "service_domain": url,
-                "email_or_username": user,
-                "password_secret": pass
-            }
-        }));
+    };
+    for (line, reason) in &import.skipped {
+        eprintln!("Skipped line {}: {}", line, reason);
+    }
+    if import.items.is_empty() {
+        eprintln!("No importable logins found in {}.", csv_path);
+        std::process::exit(1);
     }
 
-    for (idx, chunk) in items.chunks(100).enumerate() {
-        let batch_key = format!("csv-batch-{}-{}", now_utc_ms(), idx);
+    let mut failed = 0usize;
+    for (idx, chunk) in import.items.chunks(100).enumerate() {
         match client.call_rpc(
             "batch_sync",
             json!({
-                "batch_idempotency_key": batch_key,
+                "batch_idempotency_key": format!("csv-batch-{}-{}", run_id, idx),
                 "items": chunk
             }),
         ) {
-            Ok(res) => println!("{}", serde_json::to_string_pretty(&res).unwrap()),
+            Ok(res) => {
+                failed += res["results"]
+                    .as_array()
+                    .map_or(0, |r| r.iter().filter(|i| i["status"] == "error").count());
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            }
             Err(e) => {
                 eprintln!("{}", serde_json::to_string_pretty(&e).unwrap());
                 std::process::exit(1);
             }
         }
+    }
+    eprintln!(
+        "Sent {} login(s), {} failed, {} skipped. Delete {} now: it contains readable passwords.",
+        import.items.len(),
+        failed,
+        import.skipped.len(),
+        csv_path
+    );
+    if failed > 0 {
+        std::process::exit(1);
     }
 }
 
@@ -230,6 +235,21 @@ fn run_mcp_stdio_loop(config_path: &PathBuf, port_override: Option<u16>) {
     }
 }
 
+/// A new note has no identity to deduplicate on, so an identical retry must reuse its key. Every
+/// other write targets a record: repeating it reports "unchanged", and a key derived from the
+/// content would wrongly ignore a value that was changed and then changed back.
+fn auto_idempotency_key(tool_name: &str, args: &Value) -> String {
+    let creates_note = tool_name == "upsert_note"
+        && args.get("record_id").is_none()
+        && args.get("match_by_title").and_then(|v| v.as_bool()) != Some(true);
+    let id = if creates_note {
+        sha256_hex(args.to_string().as_bytes())[0..16].to_string()
+    } else {
+        hex_encode(generate_random_bytes::<16>().as_ref())
+    };
+    format!("ai-{}-{}", tool_name, id)
+}
+
 fn handle_mcp_tool_call(
     id: &Value,
     params: &Value,
@@ -244,14 +264,14 @@ fn handle_mcp_tool_call(
         tool_name,
         "upsert_credential" | "link_esim" | "upsert_subscription" | "upsert_note"
     ) {
-        let raw_args = args.to_string();
+        let generated = auto_idempotency_key(tool_name, &args);
         if let Some(obj) = args.as_object_mut() {
-            if !obj.contains_key("idempotency_key") {
-                let digest = sha256_hex(raw_args.as_bytes());
-                obj.insert(
-                    "idempotency_key".into(),
-                    json!(format!("ai-{}-{}", tool_name, &digest[0..16])),
-                );
+            let missing = obj
+                .get("idempotency_key")
+                .and_then(|v| v.as_str())
+                .is_none_or(|s| s.trim().is_empty());
+            if missing {
+                obj.insert("idempotency_key".into(), json!(generated));
             }
         }
     }
@@ -298,6 +318,9 @@ fn handle_mcp_tool_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use akun_core::crypto::bridge_channel::{seal_body, Direction, Exchange};
+    use base64::engine::general_purpose::STANDARD as B64;
+    use base64::Engine;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -309,35 +332,83 @@ mod tests {
         assert_eq!(cfg.client_id, "019412b0-7f1a-7000-8a11-3c9e0b12a001");
         assert_eq!(cfg.port, 18492);
 
-        // Spin up local mock HTTP/1.1 bridge on ephemeral loopback port
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let handle = thread::spawn(move || {
-            let (mut sock, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = sock.read(&mut buf).unwrap();
-            let req_str = String::from_utf8_lossy(&buf[..n]);
-            assert!(req_str.contains("POST /rpc HTTP/1.1"));
-            assert!(req_str.contains("X-Akun-Signature:"));
-            let body = r#"{"jsonrpc":"2.0","id":"1","result":{"locked":false,"bridge_authenticated":true}}"#;
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            sock.write_all(resp.as_bytes()).unwrap();
-        });
+        let secret = B64.decode(&cfg.hmac_secret_b64).unwrap();
+        let sealed_ok = |head: &str, plain: &str| {
+            let h = |k: &str| {
+                let start = head.find(k).unwrap() + k.len();
+                head[start..].split("\r\n").next().unwrap().trim().to_string()
+            };
+            let (id, nonce) = (h("X-Akun-Client-Id:"), h("X-Akun-Nonce:"));
+            let ex = Exchange {
+                client_id: &id,
+                timestamp_utc: h("X-Akun-Timestamp:").parse().unwrap(),
+                nonce: &nonce,
+            };
+            seal_body(&secret, Direction::Response, ex, plain).unwrap()
+        };
+        let ok = r#"{"jsonrpc":"2.0","id":"1","result":{"locked":false,"bridge_authenticated":true}}"#;
+        let (req, res) = call_mock(&cfg, |head| sealed_ok(head, ok));
+        assert!(req.contains("POST /rpc HTTP/1.1") && req.contains("X-Akun-Signature:"));
+        assert!(!req.contains("vault_status") && !req.contains("hunter2"), "request is encrypted");
+        assert_eq!(res.unwrap()["bridge_authenticated"], true);
 
+        // An app squatting on the socket cannot fake a success.
+        let (_, res) = call_mock(&cfg, |_| ok.to_string());
+        assert_eq!(res.unwrap_err()["code"], "BRIDGE_PEER_UNVERIFIED");
+    }
+
+    fn call_mock(
+        cfg: &PairConfig,
+        answer: impl Fn(&str) -> String + Sync,
+    ) -> (String, Result<Value, Value>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = BridgeClient {
             config: PairConfig {
-                client_id: cfg.client_id,
-                hmac_secret_b64: cfg.hmac_secret_b64,
-                port,
+                port: listener.local_addr().unwrap().port(),
+                ..cfg.clone()
             },
         };
-        let res = client.call_rpc("vault_status", json!({})).unwrap();
-        assert_eq!(res["locked"], false);
-        assert_eq!(res["bridge_authenticated"], true);
-        handle.join().unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = answer(&req);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                sock.write_all((head + &body).as_bytes()).unwrap();
+                req
+            });
+            let res = client.call_rpc("vault_status", json!({ "password_secret": "hunter2" }));
+            (server.join().unwrap(), res)
+        })
+    }
+
+    #[test]
+    fn auto_keys_never_hide_a_value_that_was_changed_back() {
+        let cred = json!({"service_name": "X", "password_secret": "A"});
+        assert_ne!(
+            auto_idempotency_key("upsert_credential", &cred),
+            auto_idempotency_key("upsert_credential", &cred)
+        );
+        let note = json!({"title": "T", "body": "b"});
+        assert_eq!(
+            auto_idempotency_key("upsert_note", &note),
+            auto_idempotency_key("upsert_note", &note)
+        );
+    }
+
+    #[test]
+    fn config_roundtrips_and_plaintext_configs_are_upgraded() {
+        let dir = env::temp_dir().join(format!("akun-mcp-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bridge_config.json");
+        fs::write(&path, r#"{"client_id":"c","hmac_secret_b64":"c2VjcmV0","port":1}"#).unwrap();
+        assert_eq!(PairConfig::load(&path).unwrap().hmac_secret_b64, "c2VjcmV0");
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert_eq!(on_disk.contains("c2VjcmV0"), !cfg!(windows));
+        assert_eq!(PairConfig::load(&path).unwrap().hmac_secret_b64, "c2VjcmV0");
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&dir).unwrap();
     }
 }

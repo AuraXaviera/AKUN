@@ -2,6 +2,10 @@ package id.pribadi.akun.bridge
 
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.os.Process
+import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
 import id.pribadi.akun.core.VaultRepository
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -10,8 +14,10 @@ import java.io.Closeable
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -21,14 +27,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class LocalRpcServer(
     private val repository: VaultRepository,
-    private val onValidActivity: () -> Unit
+    private val onValidActivity: (vaultChanged: Boolean) -> Unit
 ) : Closeable {
 
     private val running = AtomicBoolean(false)
     @Volatile
     private var serverSocket: LocalServerSocket? = null
     private var acceptThread: Thread? = null
-    private val workers: ExecutorService = Executors.newFixedThreadPool(MAX_CONCURRENT_SOCKETS)
+    private val workers: ExecutorService = ThreadPoolExecutor(
+        MAX_CONCURRENT_SOCKETS,
+        MAX_CONCURRENT_SOCKETS,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(MAX_WAITING_SOCKETS)
+    )
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -39,10 +51,18 @@ class LocalRpcServer(
                 val client = try {
                     ss.accept()
                 } catch (_: Exception) {
-                    break
+                    if (running.get()) SystemClock.sleep(100L)
+                    continue
                 }
-                if (client != null) {
+                try {
+                    if (!isAdbPeer(client)) {
+                        client.close()
+                        continue
+                    }
                     workers.execute { handleClient(client) }
+                } catch (_: Exception) {
+                    // Queue full, shutting down, or the peer already left.
+                    runCatching { client.close() }
                 }
             }
         }, "akun-bridge-accept").apply {
@@ -53,12 +73,17 @@ class LocalRpcServer(
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
-        try {
-            serverSocket?.close()
-        } catch (_: Exception) {
-        }
+        // Closing a LocalServerSocket does not wake a blocked accept(), but shutdown does.
+        runCatching { serverSocket?.let { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) } }
+        runCatching { serverSocket?.close() }
         serverSocket = null
         workers.shutdownNow()
+    }
+
+    /** Other apps can reach an abstract socket too. Only adbd (root or shell) may talk to it. */
+    private fun isAdbPeer(client: LocalSocket): Boolean {
+        val uid = client.peerCredentials.uid
+        return uid == ROOT_UID || uid == Process.SHELL_UID
     }
 
     private fun handleClient(socket: LocalSocket) {
@@ -126,7 +151,13 @@ class LocalRpcServer(
 
                 val bodyStr = String(bodyBytes, StandardCharsets.UTF_8)
                 val bodySha256 = sha256Hex(bodyBytes)
-                val decryptedPeers = repository.bridgeKeyManager.readDecryptedPeersJson()
+                val decryptedPeers = try {
+                    repository.bridgeKeyManager.readDecryptedPeersJson()
+                } catch (_: Exception) {
+                    writeHttp(output, 500, rpcErrorJson("KEYSTORE_ERROR", "Paired PC list is unavailable. Try again."))
+                    return
+                }
+                repository.autoLock.enforce()
 
                 val bridgeCtx = JSONObject().apply {
                     put("client_id", headers["x-akun-client-id"] ?: "")
@@ -147,7 +178,7 @@ class LocalRpcServer(
                     val httpStatus = env.data.optInt("http_status", 200)
                     val jsonRpcBody = env.data.optString("jsonrpc_body", "{}")
                     if (httpStatus == 200) {
-                        onValidActivity()
+                        onValidActivity(env.data.optBoolean("vault_changed", false))
                     }
                     writeHttp(output, httpStatus, jsonRpcBody)
                 } else {
@@ -223,9 +254,11 @@ class LocalRpcServer(
     }
 
     companion object {
+        private const val ROOT_UID = 0 // Process.ROOT_UID needs API 29
         const val SOCKET_NAME = "akun_bridge_v1"
         const val MAX_BODY_BYTES = 1_048_576 // 1 MiB
         const val READ_TIMEOUT_MS = 5_000
         const val MAX_CONCURRENT_SOCKETS = 4
+        const val MAX_WAITING_SOCKETS = 16
     }
 }

@@ -168,6 +168,17 @@ CREATE TABLE IF NOT EXISTS sync_idempotency_log (
 CREATE INDEX IF NOT EXISTS idx_sync_idempotency_applied
     ON sync_idempotency_log(applied_at_utc DESC);
 
+-- Queued PC writes that could not be applied. Kept until the user saves or discards them.
+CREATE TABLE IF NOT EXISTS rejected_sync_ops (
+    reject_id        TEXT PRIMARY KEY,
+    op               TEXT NOT NULL,
+    label            TEXT NOT NULL,
+    error_message    TEXT NOT NULL,
+    payload_json     TEXT NOT NULL,
+    client_id        TEXT NOT NULL,
+    received_at_utc  INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id              TEXT PRIMARY KEY,
     event_type      TEXT NOT NULL,

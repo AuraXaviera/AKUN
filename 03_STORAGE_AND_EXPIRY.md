@@ -62,7 +62,7 @@ All files reside under `context.filesDir/akun/` (`0700` app-private directory, e
 | `48` | `4` | `argon2_t` | `u32` LE = `3` | Time/iteration count |
 | `52` | `4` | `argon2_p` | `u32` LE = `2` | Parallelism lanes |
 | `56` | `24` | `wrapped_dek_nonce` | `[u8; 24]` | `XChaCha20-Poly1305` nonce for `DEK` wrap |
-| `80` | `48` | `wrapped_dek_passphrase_ct` | `[u8; 48]` | Encrypted 32B `DEK` + 16B Poly1305 tag (`AAD = header[0..56]`) |
+| `80` | `48` | `wrapped_dek_passphrase_ct` | `[u8; 48]` | Encrypted 32B `DEK` + 16B Poly1305 tag (`AAD = header[0..56]` with `flags` set to zero) |
 | `128` | `32` | `sealed_pub` | `[u8; 32]` | Device `X25519` public key for `sealed_inbox.akun` |
 | `160` | `24` | `payload_nonce` | `[u8; 24]` | `XChaCha20-Poly1305` nonce for padded SQLite payload |
 | `184` | `N` (`N >= 4112`) | `payload_ct` | `[u8; N]` | Encrypted 4 KiB-aligned SQLite frame + 16B Poly1305 tag (`AAD = header[0..184]`) |
@@ -70,7 +70,7 @@ All files reside under `context.filesDir/akun/` (`0700` app-private directory, e
 **Header Validation Rules on Load:**
 - Reject any file shorter than `184 + 4096 + 16` bytes or mismatched `magic`/`version`.
 - Enforce parameter floor (`argon2_m_kib >= 65536`, `argon2_t >= 3`, `argon2_p >= 1`) and ceiling (`argon2_m_kib <= 262144`) to block downgrade or DoS header tampering.
-- Pass `header[0..56]` as AAD when unwrapping `wrapped_dek_passphrase_ct` and `header[0..184]` as AAD when decrypting `payload_ct`.
+- Pass `header[0..56]`, with the two `flags` bytes set to zero, as AAD when unwrapping `wrapped_dek_passphrase_ct` (the flags change without the passphrase, so binding them would make the passphrase stop working once biometrics are enabled; the payload AAD still authenticates them) and `header[0..184]` as AAD when decrypting `payload_ct`.
 - **Header Mutation Rule:** Whenever any byte in `header[0..184]` changes (including `nativeChangePassphrase` updating `salt`/`wrapped_dek_*` or biometric enrollment/invalidation toggling `flags` bit 0), `akun-core` **MUST** generate a fresh 24-byte `payload_nonce`, re-encrypt the full SQLite payload under `DEK` with the updated `header[0..184]` as AAD, and persist atomically via `vault.akun.tmp` + `sync_all()` + `rename`.
 
 ---
@@ -279,6 +279,18 @@ CREATE TABLE sync_idempotency_log (
 CREATE INDEX idx_sync_idempotency_applied
     ON sync_idempotency_log(applied_at_utc DESC);
 
+-- Queued PC writes that could not be applied at unlock (04 section 3.3). Kept until the user
+-- saves them as a note or discards them.
+CREATE TABLE rejected_sync_ops (
+    reject_id        TEXT PRIMARY KEY,
+    op               TEXT NOT NULL,
+    label            TEXT NOT NULL,
+    error_message    TEXT NOT NULL,
+    payload_json     TEXT NOT NULL,
+    client_id        TEXT NOT NULL,
+    received_at_utc  INTEGER NOT NULL
+);
+
 CREATE TABLE audit_log (
     id              TEXT PRIMARY KEY, -- UUIDv7
     event_type      TEXT NOT NULL,    -- 'vault_unlock' | 'record_upsert' | 'record_delete' | 'expiry_renew' | 'sync_batch' | 'conflict_resolved' | 'peer_revoked'
@@ -425,7 +437,7 @@ WHERE status != 'pending'
    - Tuned for `<= 450 ms` execution on mid-range ARM64 devices (Snapdragon 6/7-class) while providing strong offline brute-force resistance.
 2. **2-Layer Key Hierarchy:**
    - **Data Encryption Key (`DEK`):** 256-bit random key (`Zeroizing<[u8; 32]>`) generated via `OsRng` at vault creation. Never derived directly from the passphrase.
-   - **Passphrase Wrap:** `DEK` is encrypted using `XChaCha20-Poly1305(key = KEK, nonce = wrapped_dek_nonce, aad = header[0..56])` -> `wrapped_dek_passphrase_ct[48]`.
+   - **Passphrase Wrap:** `DEK` is encrypted using `XChaCha20-Poly1305(key = KEK, nonce = wrapped_dek_nonce, aad = header[0..56] with flags = 0)` -> `wrapped_dek_passphrase_ct[48]`.
    - **Sealed-Inbox Asymmetric Keypair:** Random 256-bit `X25519` static secret (`sealed_priv`, stored inside `vault_meta.device_x25519_priv` encrypted inside `vault.akun`) and matching public key (`sealed_pub`, stored in `vault.akun` header `128..160`).
 3. **Passphrase Change (`nativeChangePassphrase`):**
    - Verifies `oldPassphraseBytes` against `wrapped_dek_passphrase_ct` to confirm user authority.
@@ -513,7 +525,8 @@ When the vault is **locked**, authenticated PC/AI write requests from `nativeHan
    - Applied by default (`window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)`) on `MainActivity` and all biometric/unlock/detail sheets, blocking screenshots, screen recording, and OS recent-apps thumbnail previews. User-configurable in Settings (default `ON`).
 3. **Auto-Lock Policy:**
    - Options: `Immediate` (`0s`), `30s`, `2m` (default), `5m`.
-   - Tracked via `ProcessLifecycleOwner` (`ON_STOP` records `lastBackgroundedUtcMs` into memory) + `onResume` / `ON_START` invokes `nativeAutoLockIfExpired(handle, nowUtcMs)` before displaying any unlocked UI.
+   - Counts only time in the background. `ProcessLifecycleOwner` `ON_STOP` records `SystemClock.elapsedRealtime()` and starts a timer that calls `nativeLock` when the timeout passes (`Immediate` locks at once). The timer pauses in deep sleep, so the same check also runs on `ON_START` before any unlocked UI is shown and before every bridge request.
+   - Locking closes the open sheet, hides the undo bar, and removes the tab screens. Revealed secrets are masked again as soon as the app is left (`onStop`), whatever the timeout.
    - Manual `Lock` button in top bar / Settings calls `nativeLock(handle)` immediately, closing `:memory:` SQLite, zeroizing `DEK`, and resetting `Allow Secret Read` (`04_PC_AI_SYNC_BRIDGE.md`).
 4. **Dual-Strategy Clipboard Auto-Clear (Android 10–15 Background Restrictions):**
    - **Strategy 1 (OS Masking, API 33+):** Every copied secret attaches `PersistableBundle` with `ClipDescription.EXTRA_IS_SENSITIVE = true`, hiding the secret from Android 13–15 clipboard popups and keyboard suggestion strips.
@@ -522,7 +535,9 @@ When the vault is **locked**, authenticated PC/AI write requests from `nativeHan
        1. A foreground-scoped coroutine/`Handler` timer (`delayMs`).
        2. A `ProcessLifecycleOwner` `ON_START` / `onWindowFocusChanged(true)` expiry check when the user returns to AKUN.
        3. A best-effort `WorkManager` `OneTimeWorkRequest` (`setInitialDelay`) if the app is backgrounded.
-     - Because Android 10+ denies background clipboard reads on most OEMs, the cleaner compares the current clipboard text's SHA-256 against `lastCopiedSha256` whenever foreground focus allows reading: if it matches (or if cleared while still inside AKUN), it calls `clipboardManager.clearPrimaryClip()` (API 28+, fallback `ClipData.newPlainText("", "")`). If the user already copied unrelated text in another app, AKUN **never overwrites** the user's new clipboard contents.
+     - **AKUN has focus:** the clipboard can be read, so it is cleared only if it still holds the copied secret (own `ClipDescription` marker, or a matching SHA-256). Anything else the user copied is kept.
+     - **AKUN has no focus (Android 10+):** the clipboard cannot be read, and this is the normal case after switching to the app where the secret is pasted. It is cleared without looking. Trade-off: text copied in another app within the timeout is cleared too.
+     - The pending clear time (never the secret or its hash) is stored in preferences so the `WorkManager` fallback still works after process death.
 
 ---
 
@@ -541,7 +556,7 @@ When the vault is **locked**, authenticated PC/AI write requests from `nativeHan
      - `2028-02-29` + `12 months` -> `2029-02-28`
    - Adding `plan_duration_days` adds exact calendar days (`+ N * 86,400,000 ms` / Gregorian day offset).
 3. **`days_remaining` Local Calendar Day Formula:**
-   - Kotlin passes the device's current local calendar date (`localDateIso: "YYYY-MM-DD"`) and `localOffsetMinutes` (from `java.time.LocalDate.now()` / `ZoneId.systemDefault()`) into `akun-core` (`nativeEvaluateExpiryQueue`, `nativeAckExpiryReminder`, `nativeEvaluateLockedManifest`).
+   - Kotlin passes the device's current local calendar date (`localDateIso: "YYYY-MM-DD"`) and `localOffsetMinutes` (from `java.time.LocalDate.now()` / `ZoneId.systemDefault()`) into `akun-core` (`nativeEvaluateExpiryQueue`, `nativeAckExpiryReminder`, `nativeSweepReminders`).
    - `akun-core` compares the stored `expiry_local_date` directly (falling back to `expires_at_utc` + `localOffsetMinutes` only if `expiry_local_date` is null on legacy rows) and computes:
      ```
      days_remaining = (expiry_local_date - today_local_date).num_days()
@@ -581,7 +596,7 @@ When the vault is **locked**, authenticated PC/AI write requests from `nativeHan
      - `snoozed_until_utc == NULL || now_utc_ms >= snoozed_until_utc`, AND
      - `(last_notified_tier_days IS NULL || T < last_notified_tier_days)` OR (for overdue `T == -1`, `last_notified_local_date != today_local_date`).
 2. **External Non-Secret `reminder_manifest.json`:**
-   Because `vault.akun` cannot be decrypted or modified when locked, background workers read and atomically update `reminder_manifest.json` via `akun-core` (`nativeEvaluateLockedManifest`):
+   Because `vault.akun` cannot be decrypted or modified when locked, background workers read and atomically update `reminder_manifest.json` via `akun-core` (`nativeSweepReminders`):
    ```json
    {
      "schema_version": 1,
@@ -608,9 +623,11 @@ When the vault is **locked**, authenticated PC/AI write requests from `nativeHan
    }
    ```
    - **Zero Secrets Rule:** `reminder_manifest.json` never stores provider names (`Ghost VPN`), carriers (`by.U`), emails (`user@gmail.com`), phone numbers, or notes.
-   - **Atomic Concurrency & `generation` Guard:** Both Rust (`akun-core`) and Kotlin (`ExpiryWorker` / `VaultRepository`) **MUST** write `reminder_manifest.json` atomically via `reminder_manifest.json.tmp` + `sync_all()` + `rename`. An in-process Kotlin `Mutex` serializes `ExpiryWorker` manifest updates against `VaultRepository` unlock/upsert/renew writes, and `ExpiryWorker` checks `manifest.generation` immediately before replacing on disk (aborting/re-evaluating if `generation` incremented while an unlocked write occurred).
-3. **Locked Evaluation (`nativeEvaluateLockedManifest`) & Unlock Reconciliation (`nativeReconcileManifest`):**
-   - While locked, `ExpiryWorker` and `ReminderRescheduleReceiver` pass the on-disk `reminder_manifest.json` to stateless JNI `nativeEvaluateLockedManifest(manifestJson, localDateIso, localOffsetMinutes, nowUtcMs)` (`akun-core`), returning `{ triggers_to_fire, updated_manifest_json, next_alarm_utc_ms }`. Kotlin never duplicates lead-tier or calendar math.
+   - **Atomic Concurrency & `generation` Guard:** Both Rust (`akun-core`) and Kotlin (`ExpiryWorker` / `VaultRepository`) **MUST** write `reminder_manifest.json` atomically via `reminder_manifest.json.tmp` + `sync_all()` + `rename`. The `CORE_STATE` lock serializes (this replaces the earlier Kotlin `Mutex`) `ExpiryWorker` manifest updates against `VaultRepository` unlock/upsert/renew writes, and `ExpiryWorker` checks `manifest.generation` immediately before replacing on disk (aborting/re-evaluating if `generation` incremented while an unlocked write occurred).
+3. **Sweep (`nativeSweepReminders`) & Unlock Reconciliation (`nativeReconcileManifest`):**
+   - `ExpiryWorker` calls `nativeSweepReminders(vaultDir, localDateIso, localOffsetMinutes, nowUtcMs)`, locked or unlocked. `akun-core` reads, evaluates, and rewrites the manifest under its lock. If a session is open, the "already notified" state is copied into it, so its next manifest rewrite cannot make an alert fire twice.
+   - An elapsed snooze fires once even if its tier was already notified, then the snooze is cleared. Changing an expiry date resets snooze, dismissal, and notified tiers.
+   - A sweep is also queued after every save, archive, renewal, snooze, dismissal, resolved conflict, and PC write.
    - Immediately upon unlock (or before evaluating reminders), Kotlin passes the current on-disk `reminder_manifest.json` to `nativeReconcileManifest(handle, manifestJson)`.
    - `akun-core` merges any newer `last_notified_tier_days` / `last_notified_local_date` (matching `expires_at_utc`) from the manifest back into `reminder_policies`, increments `generation`, commits atomically, and emits an updated `reminder_manifest.json` reflecting any unlocked edits/renewals/deletions.
    - Result: Alerts fired while locked **never re-fire** after unlock, `BOOT_COMPLETED`, or `TIMEZONE_CHANGED`.
@@ -637,7 +654,7 @@ When the vault is **locked**, authenticated PC/AI write requests from `nativeHan
    - `Intent.ACTION_TIME_CHANGED` (`TIME_SET`)
    - `Intent.ACTION_TIMEZONE_CHANGED`
    - `Intent.ACTION_MY_PACKAGE_REPLACED`
-   - All four receivers use `goAsync()` (or enqueue a `WorkManager` `OneTimeWorkRequest`) to read `reminder_manifest.json` under the manifest `Mutex` without unlocking `vault.akun`, call `nativeEvaluateLockedManifest`, and re-register `AlarmManager` + `WorkManager`.
+   - All four receivers use `goAsync()` (or enqueue a `WorkManager` `OneTimeWorkRequest`) to read `reminder_manifest.json` under the manifest `Mutex` without unlocking `vault.akun`, call `nativeSweepReminders`, and re-register `AlarmManager` + `WorkManager`.
 4. **Notification Channels & Gate-63-Clean Lockscreen Privacy:**
    - **`akun_expiry_urgent`** (`IMPORTANCE_HIGH`): triggers when `days_remaining <= 3` or `Expired`.
    - **`akun_expiry_upcoming`** (`IMPORTANCE_DEFAULT`): triggers for `7`-day and `30`-day tiers.

@@ -35,12 +35,17 @@ object ExpiryScheduler {
         )
     }
 
-    fun scheduleNextAlarm(context: Context, recordId: String, triggerAtUtcMs: Long) {
+    /** Sets the single alarm for the next due reminder, or removes it when [triggerAtUtcMs] is null. */
+    fun setNextAlarm(context: Context, triggerAtUtcMs: Long?) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pi = pendingIntentForRecord(context, recordId)
+        val pi = sweepPendingIntent(context)
+        if (triggerAtUtcMs == null) {
+            am.cancel(pi)
+            return
+        }
         val safeTrigger = maxOf(triggerAtUtcMs, System.currentTimeMillis() + 60_000L)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && am.canScheduleExactAlarms()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
             try {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
                 return
@@ -51,20 +56,14 @@ object ExpiryScheduler {
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
     }
 
-    fun cancelForRecord(context: Context, recordId: String) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        am.cancel(pendingIntentForRecord(context, recordId))
-    }
-
-    private fun pendingIntentForRecord(context: Context, recordId: String): PendingIntent {
+    private fun sweepPendingIntent(context: Context): PendingIntent {
         val intent = Intent(context.applicationContext, ExpiryAlarmReceiver::class.java).apply {
             action = ExpiryAlarmReceiver.ACTION_EXPIRY_TRIGGER
-            data = Uri.parse("akun://expiry/$recordId")
-            putExtra(ExpiryAlarmReceiver.EXTRA_RECORD_ID, recordId)
+            data = Uri.parse("akun://expiry/next_sweep")
         }
         return PendingIntent.getBroadcast(
             context.applicationContext,
-            recordId.hashCode(),
+            "next_sweep".hashCode(), // same alarm identity as earlier versions
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

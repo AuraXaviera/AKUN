@@ -14,16 +14,21 @@
     <string name="label_master_passphrase">Master passphrase</string>
     <string name="label_confirm_passphrase">Confirm master passphrase</string>
     <string name="hint_enter_passphrase">Enter passphrase</string>
-    <string name="hint_create_passphrase">At least 6 characters</string>
+    <string name="hint_create_passphrase">At least 10 characters</string>
     <string name="action_unlock">Unlock</string>
     <string name="action_create_vault">Create vault</string>
+    <string name="action_restore_backup">Restore from backup</string>
+    <string name="action_restore_vault">Restore vault</string>
+    <string name="action_create_instead">Create a new vault instead</string>
+    <string name="restore_backup_notice">Enter the master passphrase this backup was made with.</string>
+    <string name="err_restore_read">Could not read the backup file. Choose the exported vault.akun file.</string>
     <string name="action_use_biometrics">Use biometrics</string>
     <string name="bio_prompt_title">Unlock AKUN</string>
     <string name="bio_prompt_subtitle">Verify your identity to decrypt your local vault</string>
     <string name="bio_prompt_negative">Use passphrase</string>
     <string name="bio_invalidated_notice">Biometrics changed on this device. Enter your master passphrase to unlock and re-enable.</string>
     <string name="err_passphrase_empty">Enter your master passphrase.</string>
-    <string name="err_passphrase_short">Use at least 6 characters for your master passphrase.</string>
+    <string name="err_passphrase_short">Use at least 10 characters for your master passphrase.</string>
     <string name="err_passphrase_mismatch">Passphrases do not match.</string>
     <string name="err_passphrase_wrong">Master passphrase is incorrect.</string>
     <string name="err_vault_create">Could not create encrypted vault.</string>
@@ -82,9 +87,11 @@
     <string name="label_email_username">Email or username</string>
     <string name="label_password">Password</string>
     <string name="label_totp">TOTP secret</string>
+    <string name="label_recovery_notes">Recovery notes</string>
     <string name="label_carrier">Carrier</string>
     <string name="label_phone_e164">Phone number</string>
     <string name="label_iccid">ICCID</string>
+    <string name="label_eid">EID</string>
     <string name="label_plan_name">Plan name</string>
     <string name="label_provider">Provider</string>
     <string name="label_protocol">Protocol</string>
@@ -138,7 +145,7 @@
     <!-- Bridge & Conflicts -->
     <string name="section_bridge_control">Local PC and AI bridge</string>
     <string name="section_paired_clients">Paired PC clients</string>
-    <string name="section_conflicts">Pending sync conflicts</string>
+    <string name="section_conflicts">PC updates to review</string>
     <string name="label_bridge_toggle">USB bridge mode</string>
     <string name="label_allow_secret_read">Allow secret read (5 min)</string>
     <string name="label_adb_command">Terminal forward command</string>
@@ -152,6 +159,9 @@
     <string name="bridge_banner_no_notif">PC bridge is running in foreground. Tap Stop bridge when finished.</string>
     <string name="action_keep_local">Keep local</string>
     <string name="action_accept_incoming">Accept incoming</string>
+    <string name="action_save_as_note">Save as note</string>
+    <string name="action_discard">Discard</string>
+    <string name="rejected_update_detail">Not saved: %1$s</string>
     <string name="empty_peers_body">No PC paired yet. Pair your workstation to let local AI tools save emails, eSIMs, and VPN plans over USB.</string>
 
     <!-- Settings -->
@@ -171,7 +181,7 @@
     <string name="label_current_passphrase">Current passphrase</string>
     <string name="label_new_passphrase">New passphrase</string>
     <string name="hint_current_passphrase">Enter current passphrase</string>
-    <string name="hint_new_passphrase">At least 6 characters</string>
+    <string name="hint_new_passphrase">At least 10 characters</string>
     <string name="label_wipe_confirmation">Confirmation</string>
     <string name="hint_type_wipe">Type WIPE</string>
     <string name="err_wipe_confirm">Type WIPE in uppercase to confirm.</string>
@@ -193,6 +203,7 @@
     <string name="notif_channel_bridge">Local PC bridge status</string>
     <string name="notif_reminder_title">AKUN reminder</string>
     <string name="notif_reminder_single">1 tracked subscription requires attention</string>
+    <string name="notif_reminder_hidden">Open AKUN to review</string>
     <string name="notif_bridge_title">PC bridge listening on ADB</string>
     <string name="notif_bridge_body">Tap to manage paired clients or stop</string>
 </resources>

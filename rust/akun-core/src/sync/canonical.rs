@@ -23,55 +23,63 @@ pub fn email_host(email: &str) -> Option<String> {
     }
 }
 
+/// Reduces a website, app origin, or service label to a comparable lowercase host.
+fn normalize_host(raw: &str) -> String {
+    let lower = normalize_lower(raw);
+    let (scheme, rest) = lower.split_once("://").unwrap_or(("", &lower));
+    // Plain labels such as "Amazon Web Services" are not hosts, so keep them whole.
+    if scheme.is_empty() && rest.contains(' ') {
+        return lower;
+    }
+    // Password exports identify Android apps as android://<signature>@<package>/, and the
+    // base64 signature may contain '/'.
+    let rest = if scheme == "android" {
+        rest.rsplit_once('@').map_or(rest, |(_, pkg)| pkg)
+    } else {
+        rest
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.split(':').next().unwrap_or("").trim();
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    host.strip_prefix("accounts.").unwrap_or(host).to_string()
+}
+
+/// Resolves the service half of a credential key (04 § 4.2).
+///
+/// Without an explicit domain the service name decides. The email host must not: one mailbox is
+/// normally the login for many unrelated services. The host is used only when the name refers to
+/// the mailbox provider itself (for example "Outlook" with user@outlook.com).
 pub fn normalize_domain_or_service(
     service_domain: &str,
     service_name: &str,
     email_or_username: &str,
 ) -> String {
-    let norm_email = normalize_email_or_username(email_or_username);
-    let raw = if !service_domain.trim().is_empty() {
-        service_domain.trim().to_string()
-    } else if let Some(host) = email_host(&norm_email) {
-        host
-    } else {
-        service_name.trim().to_string()
-    };
-
-    // Strip scheme, path, query, fragment, and port
-    let mut host = raw.to_lowercase();
-    if let Some(rest) = host.strip_prefix("https://") {
-        host = rest.to_string();
-    } else if let Some(rest) = host.strip_prefix("http://") {
-        host = rest.to_string();
-    }
-    if let Some((before_slash, _)) = host.split_once('/') {
-        host = before_slash.to_string();
-    }
-    if let Some((before_q, _)) = host.split_once('?') {
-        host = before_q.to_string();
-    }
-    if let Some((before_port, _)) = host.split_once(':') {
-        host = before_port.to_string();
-    }
-    host = host.trim().to_string();
-    if let Some(rest) = host.strip_prefix("www.") {
-        host = rest.to_string();
-    }
-    if let Some(rest) = host.strip_prefix("accounts.") {
-        host = rest.to_string();
+    let mail_host = email_host(email_or_username);
+    let mut host = normalize_host(service_domain);
+    if host.is_empty() {
+        host = normalize_host(service_name);
+        if let Some(mail) = mail_host.as_deref() {
+            let is_mail_provider = !host.is_empty()
+                && mail
+                    .strip_prefix(host.as_str())
+                    .is_some_and(|rest| rest.starts_with('.'));
+            if host.is_empty() || is_mail_provider {
+                host = mail.to_string();
+            }
+        }
     }
 
     // Google/Gmail alias convergence rule (04 § 4.2)
-    if norm_email.ends_with("@gmail.com")
+    if mail_host.as_deref() == Some("gmail.com")
         && matches!(
             host.as_str(),
-            "google" | "google.com" | "accounts.google.com" | "gmail.com" | "gmail"
+            "google" | "google.com" | "gmail.com" | "gmail" | "mail.google.com"
         )
     {
         return "gmail.com".to_string();
     }
-
-    normalize_whitespace(&host)
+    host
 }
 
 pub fn normalize_e164(phone: &str) -> AkunResult<String> {

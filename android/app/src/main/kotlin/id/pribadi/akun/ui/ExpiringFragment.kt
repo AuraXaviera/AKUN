@@ -15,6 +15,7 @@ import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import id.pribadi.akun.R
+import id.pribadi.akun.core.text
 import id.pribadi.akun.databinding.FragmentExpiringBinding
 import id.pribadi.akun.reminder.ExpiryScheduler
 import id.pribadi.akun.reminder.NotificationPrivacy
@@ -79,13 +80,13 @@ class ExpiringFragment : Fragment() {
         val act = activity as? MainActivity ?: return
         val env = act.repo.ackExpiryReminder(recordId, actionJson)
         if (env.ok) {
-            ExpiryScheduler.cancelForRecord(requireContext(), recordId)
-            ExpiryScheduler.ensurePeriodicSweep(requireContext())
+            ExpiryScheduler.enqueueImmediateSweep(requireContext())
             act.refreshAllUnlockedTabs()
         }
     }
 
     fun refreshData() {
+        if (_binding == null) return
         val act = activity as? MainActivity ?: return
         if (!act.repo.isUnlocked) return
 
@@ -199,11 +200,11 @@ class ExpiringFragment : Fragment() {
         private fun bindItem(holder: ItemHolder, row: QueueRow.Item) {
             val obj = row.obj
             val ctx = holder.itemView.context
-            val id = obj.optString("record_id")
-            val rtype = obj.optString("record_type", "").ifBlank { "subscription" }
-            val name = obj.optString("provider_name", obj.optString("title"))
-            val linked = obj.optString("linked_email", "")
-            val expDate = obj.optString("expiry_local_date", "")
+            val id = obj.text("record_id")
+            val rtype = obj.text("record_type").ifBlank { "subscription" }
+            val name = obj.text("provider_name").ifBlank { obj.text("title") }
+            val linked = obj.text("linked_email")
+            val expDate = obj.text("expiry_local_date")
             val days = obj.optLong("days_remaining", 0L)
 
             GroupedListHelper.applyRowChrome(holder.rowRoot, holder.divider, row.groupPosition)

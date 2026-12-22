@@ -152,6 +152,8 @@ pub struct CredentialDetail {
     pub email_or_username: String,
     pub has_password: bool,
     pub has_totp: bool,
+    pub has_recovery_notes: bool,
+    /// Empty in masked calls, because recovery codes are as sensitive as the password.
     pub recovery_notes: String,
     /// Always null in masked calls; populated ONLY when explicitly authorized via Allow Secret Read in MCP get_record.
     pub password_secret: Option<String>,
@@ -264,6 +266,117 @@ pub struct UpsertRecordRequest {
     pub lead_days: Option<Vec<i32>>,
 }
 
+impl UpsertRecordRequest {
+    /// Fills every omitted (`None`) field from the stored record, so an edit that does not know
+    /// about a field can never erase it. Send an empty string to clear a text field.
+    pub fn merged_over(&self, d: &RecordDetail) -> Self {
+        let mut m = self.clone();
+        let blank = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+
+        m.title = m.title.or_else(|| Some(d.title.clone()));
+        m.notes = m.notes.or_else(|| Some(d.notes.clone()));
+        m.tags = m.tags.or_else(|| Some(d.tags.clone()));
+        m.match_by_title |= d.record_type == RecordType::Note && d.canonical_key.is_some();
+
+        if let Some(c) = &d.credential {
+            m.service_name = m.service_name.or_else(|| Some(c.service_name.clone()));
+            m.service_domain = m.service_domain.or_else(|| Some(c.service_domain.clone()));
+            m.email_or_username = m.email_or_username.or_else(|| Some(c.email_or_username.clone()));
+            m.password_secret = m.password_secret.or_else(|| c.password_secret.clone());
+            m.totp_secret = m.totp_secret.or_else(|| c.totp_secret.clone());
+            m.recovery_notes = m.recovery_notes.or_else(|| Some(c.recovery_notes.clone()));
+        }
+
+        let mut stored_start = None;
+        let mut stored_expiry: (Option<i64>, Option<String>) = (None, None);
+        let mut stored_link = None;
+        let mut stored_durations = (None, None, None);
+        if let Some(e) = &d.esim {
+            m.phone_number_e164 = m.phone_number_e164.or_else(|| Some(e.phone_number_e164.clone()));
+            m.carrier_name = m.carrier_name.or_else(|| Some(e.carrier_name.clone()));
+            m.iccid = m.iccid.or_else(|| e.iccid.clone());
+            m.eid = m.eid.or_else(|| e.eid.clone());
+            m.plan_name = m.plan_name.or_else(|| Some(e.plan_name.clone()));
+            m.activated_at_utc = m.activated_at_utc.or(e.activated_at_utc);
+            m.grace_days = m.grace_days.or(Some(e.grace_days));
+            stored_expiry = (e.expires_at_utc, e.expiry_local_date.clone());
+            stored_link = e.linked_account_id.clone();
+        }
+        if let Some(v) = &d.vpn_proxy {
+            m.provider_name = m.provider_name.or_else(|| Some(v.provider_name.clone()));
+            m.protocol = m.protocol.or_else(|| v.protocol.clone());
+            m.endpoint_host = m.endpoint_host.or_else(|| v.endpoint_host.clone());
+            m.config_secret = m.config_secret.or_else(|| v.config_secret.clone());
+            m.auto_renew = m.auto_renew.or(Some(v.auto_renew));
+            stored_start = Some(v.started_at_utc);
+            stored_expiry = (Some(v.expires_at_utc), Some(v.expiry_local_date.clone()));
+            stored_link = v.linked_account_id.clone();
+            stored_durations = (v.plan_duration_days, v.plan_duration_months, None);
+        }
+        if let Some(s) = &d.subscription {
+            m.provider_name = m.provider_name.or_else(|| Some(s.vendor_name.clone()));
+            m.auto_renew = m.auto_renew.or(Some(s.auto_renew));
+            stored_start = Some(s.started_at_utc);
+            stored_expiry = (Some(s.expires_at_utc), Some(s.expiry_local_date.clone()));
+            stored_link = s.linked_account_id.clone();
+            stored_durations = (None, s.plan_duration_months, s.billing_cycle_days);
+        }
+        m.started_at_utc = m.started_at_utc.or(stored_start);
+        if m.linked_account_id.is_none() && m.linked_email.is_none() {
+            m.linked_account_id = stored_link;
+        }
+
+        let has_duration = m.plan_duration_days.is_some()
+            || m.plan_duration_months.is_some()
+            || m.billing_cycle_days.is_some();
+        // A blank date clears the optional eSIM expiry. Plans always need one, so keep theirs.
+        let clears_expiry = m.expiry_local_date.is_some()
+            && blank(&m.expiry_local_date)
+            && d.record_type == RecordType::Esim;
+        if m.expires_at_utc.is_none() && !clears_expiry {
+            if blank(&m.expiry_local_date) && !has_duration {
+                (m.expires_at_utc, m.expiry_local_date) = stored_expiry;
+            } else if m.expiry_local_date == stored_expiry.1 {
+                m.expires_at_utc = stored_expiry.0;
+            }
+        }
+        if !has_duration {
+            (m.plan_duration_days, m.plan_duration_months, m.billing_cycle_days) = stored_durations;
+        }
+
+        if let Some(p) = &d.reminder_policy {
+            m.reminder_enabled = m.reminder_enabled.or(Some(p.enabled));
+            m.lead_days = m.lead_days.or_else(|| p.lead_days.clone());
+        }
+        m
+    }
+
+    /// Stores cleared optional text as absent instead of as an empty string.
+    pub fn drop_blank_optionals(&mut self) {
+        for f in [
+            &mut self.iccid,
+            &mut self.eid,
+            &mut self.protocol,
+            &mut self.endpoint_host,
+            &mut self.expiry_local_date,
+        ] {
+            if f.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                *f = None;
+            }
+        }
+        // Whitespace can be a legitimate part of a secret, so only truly empty ones are dropped.
+        for f in [
+            &mut self.password_secret,
+            &mut self.totp_secret,
+            &mut self.config_secret,
+        ] {
+            if f.as_deref() == Some("") {
+                *f = None;
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExpiryState {
@@ -362,10 +475,22 @@ pub struct SyncConflictView {
     pub status: String,
 }
 
+/// A queued PC write that could not be applied during unlock.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RejectedSyncOpView {
+    pub reject_id: String,
+    pub op: String,
+    pub label: String,
+    pub error_message: String,
+    pub client_id: String,
+    pub received_at_utc: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConflictResolutionRequest {
+    /// `conflict_id` of a sync conflict, or `reject_id` for the two `*_rejected` resolutions.
     pub conflict_id: String,
-    /// "keep_local" | "accept_incoming" | "merge"
+    /// "keep_local" | "accept_incoming" | "merge" | "discard_rejected" | "save_rejected_as_note"
     pub resolution: String,
     /// For "merge", list of field names to accept from incoming payload
     #[serde(default)]

@@ -63,9 +63,8 @@ pub fn compute_next_trigger_utc(
         return None;
     }
     if let Some(snooze_ts) = snoozed_until_utc {
-        if snooze_ts > now_utc_ms {
-            return Some(snooze_ts);
-        }
+        // An elapsed snooze is due immediately, even if its tier was already notified.
+        return Some(snooze_ts.max(now_utc_ms));
     }
     let exp_date = parse_iso_date(expiry_local_date).ok()?;
     let today = parse_iso_date(today_local_date).ok()?;
@@ -78,7 +77,9 @@ pub fn compute_next_trigger_utc(
                 continue;
             }
         }
-        let trigger_date = add_days(exp_date, -(tier as i64));
+        let Ok(trigger_date) = add_days(exp_date, -(tier as i64)) else {
+            continue;
+        };
         let candidate_date = if trigger_date < today { today } else { trigger_date };
         let trigger_ms = local_date_to_utc_ms(candidate_date, 9, local_offset_minutes);
         return Some(trigger_ms.max(now_utc_ms));
@@ -86,7 +87,7 @@ pub fn compute_next_trigger_utc(
     None
 }
 
-/// Stateless locked-mode manifest evaluation called via JNI `nativeEvaluateLockedManifest`.
+/// Stateless locked-mode manifest evaluation called by `sweep_reminder_manifest`.
 /// Kotlin never duplicates expiry math; this function owns tier calculation, dedup, and next alarm.
 pub fn evaluate_locked_manifest(
     manifest_json: &str,
@@ -109,8 +110,10 @@ pub fn evaluate_locked_manifest(
             item.next_trigger_utc = None;
             continue;
         }
+        let mut snooze_due = false;
         if let Some(snooze_ts) = item.snoozed_until_utc {
-            if now_utc_ms < snooze_ts {
+            snooze_due = now_utc_ms >= snooze_ts;
+            if !snooze_due {
                 item.next_trigger_utc = Some(snooze_ts);
                 next_alarm_utc_ms = match next_alarm_utc_ms {
                     Some(cur) => Some(cur.min(snooze_ts)),
@@ -130,35 +133,36 @@ pub fn evaluate_locked_manifest(
             .as_deref()
             .unwrap_or(&manifest.global_lead_days);
 
-        if let Some(tier) = matching_tier(
+        let matched = matching_tier(
             d_left,
             tiers,
             manifest.overdue_alert_enabled,
             item.last_notified_tier_days,
-        ) {
-            let should_fire = if tier == -1 {
+        );
+        let should_fire = snooze_due
+            || matched.is_some_and(|tier| if tier == -1 {
                 item.last_notified_local_date.as_deref() != Some(today_str.as_str())
             } else {
-                match item.last_notified_tier_days {
-                    None => true,
-                    Some(prev) => tier < prev,
-                }
-            };
+                item.last_notified_tier_days.is_none_or(|prev| tier < prev)
+            });
 
-            if should_fire {
-                triggers_to_fire.push(LockedTrigger {
-                    record_id: item.record_id.clone(),
-                    record_type: item.record_type.clone(),
-                    tier_days: tier,
-                    days_remaining: d_left,
-                    urgent: d_left <= 3,
-                });
-                item.tier_days = Some(tier);
-                item.last_notified_tier_days = Some(tier);
-                item.last_notified_local_date = Some(today_str.clone());
-                item.snoozed_until_utc = None;
-                mutated = true;
+        if should_fire {
+            triggers_to_fire.push(LockedTrigger {
+                record_id: item.record_id.clone(),
+                record_type: item.record_type.clone(),
+                tier_days: matched.or(item.last_notified_tier_days).unwrap_or(0),
+                days_remaining: d_left,
+                urgent: d_left <= 3,
+            });
+            // Only a matched tier counts as notified, so a snooze alert never skips a later tier.
+            if let Some(tier) = matched {
+                let lowest = item.last_notified_tier_days.map_or(tier, |prev| prev.min(tier));
+                item.tier_days = Some(lowest);
+                item.last_notified_tier_days = Some(lowest);
             }
+            item.last_notified_local_date = Some(today_str.clone());
+            item.snoozed_until_utc = None;
+            mutated = true;
         }
 
         let next_ts = compute_next_trigger_utc(

@@ -18,17 +18,20 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * Dual-strategy clipboard privacy manager (03_STORAGE_AND_EXPIRY.md § 3.4):
- * 1) Marks ClipData with EXTRA_IS_SENSITIVE = true on API 33+.
- * 2) Tracks SHA-256 of copied secret and clears ONLY if clipboard still matches, via
- *    foreground timer, window-focus return sweep, and best-effort WorkManager fallback.
+ * Clears copied secrets after a timeout (03_STORAGE_AND_EXPIRY.md section 3.4).
+ *
+ * While AKUN has focus the clipboard can be read, so it is cleared only if it still holds our
+ * secret. Android 10+ blocks reads without focus, which is the usual case after switching to the
+ * app where the secret is pasted. The clipboard is then cleared without looking, because leaving
+ * a password there is worse than losing something copied within the timeout.
  */
 object ClipboardGuard {
     @Volatile
     private var lastCopiedSha256: String? = null
 
+    /** Set by the activity. Android 10+ allows clipboard reads only while this is true. */
     @Volatile
-    private var clearAtUtcMs: Long = 0L
+    var hasFocus: Boolean = false
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingRunnable: Runnable? = null
@@ -38,8 +41,9 @@ object ClipboardGuard {
         val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
 
         val clip = ClipData.newPlainText(label, secretChars)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            clip.description.extras = PersistableBundle().apply {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(EXTRA_FROM_AKUN, true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
             }
         }
@@ -52,8 +56,10 @@ object ClipboardGuard {
         pendingRunnable = null
 
         if (clearAfterSec > 0) {
-            clearAtUtcMs = System.currentTimeMillis() + clearAfterSec * 1000L
-            val r = Runnable { tryClearIfMatches(appCtx) }
+            // Survives process death, so the worker still knows there is something to clear.
+            AkunPrefs(appCtx).clipboardClearAtUtcMs =
+                System.currentTimeMillis() + clearAfterSec * 1000L
+            val r = Runnable { clearNow(appCtx) }
             pendingRunnable = r
             handler.postDelayed(r, clearAfterSec * 1000L)
 
@@ -69,49 +75,46 @@ object ClipboardGuard {
             } catch (_: Exception) {
             }
         } else {
-            clearAtUtcMs = 0L
+            AkunPrefs(appCtx).clipboardClearAtUtcMs = 0L
+            WorkManager.getInstance(appCtx).cancelUniqueWork(WORK_NAME)
         }
     }
 
     fun checkExpiredOnFocus(context: Context) {
-        val exp = clearAtUtcMs
+        val exp = AkunPrefs(context).clipboardClearAtUtcMs
         if (exp > 0L && System.currentTimeMillis() >= exp) {
-            tryClearIfMatches(context.applicationContext)
+            clearNow(context.applicationContext)
         }
     }
 
-    fun tryClearIfMatches(context: Context) {
-        val expected = lastCopiedSha256 ?: return
+    /** Clears the clipboard if a clear is pending. See the class comment for the two cases. */
+    fun clearNow(context: Context) {
+        if (AkunPrefs(context).clipboardClearAtUtcMs <= 0L) return
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         try {
-            if (!cm.hasPrimaryClip()) {
-                resetState()
-                return
-            }
-            val currentText = cm.primaryClip?.getItemAt(0)?.text
-            if (currentText == null) {
-                return
-            }
-            val currentHash = sha256OfCharSequence(currentText)
-            if (currentHash == expected) {
+            val canRead = hasFocus || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            if (!canRead || isOurClip(cm)) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     cm.clearPrimaryClip()
                 } else {
                     cm.setPrimaryClip(ClipData.newPlainText("", ""))
                 }
-                resetState()
-            } else {
-                // User copied unrelated text in another app: NEVER overwrite it!
-                resetState()
             }
+            resetState(context)
         } catch (_: SecurityException) {
-            // Android 10+ background clipboard read denied: keep hash until foreground focus return
+            // Still pending: retried when the app regains focus.
         }
     }
 
-    private fun resetState() {
+    private fun isOurClip(cm: ClipboardManager): Boolean {
+        if (cm.primaryClipDescription?.extras?.getBoolean(EXTRA_FROM_AKUN) == true) return true
+        val text = cm.primaryClip?.getItemAt(0)?.text ?: return false
+        return sha256OfCharSequence(text) == lastCopiedSha256
+    }
+
+    private fun resetState(context: Context) {
+        AkunPrefs(context).clipboardClearAtUtcMs = 0L
         lastCopiedSha256 = null
-        clearAtUtcMs = 0L
         pendingRunnable?.let { handler.removeCallbacks(it) }
         pendingRunnable = null
     }
@@ -135,10 +138,11 @@ object ClipboardGuard {
         params: WorkerParameters
     ) : Worker(appContext, params) {
         override fun doWork(): Result {
-            tryClearIfMatches(applicationContext)
+            clearNow(applicationContext)
             return Result.success()
         }
     }
 
+    private const val EXTRA_FROM_AKUN = "id.pribadi.akun.FROM_AKUN"
     private const val WORK_NAME = "akun_clipboard_clear"
 }

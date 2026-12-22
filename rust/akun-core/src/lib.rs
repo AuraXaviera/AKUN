@@ -6,6 +6,9 @@ pub mod sync;
 pub mod vault;
 
 #[cfg(test)]
+mod regression_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::crypto::hmac_auth::{sha256_hex, sign_bridge_request};
     use crate::crypto::sealed_inbox::{append_sealed_frame, seal_frame, MAX_SEALED_INBOX_FRAMES};
@@ -17,7 +20,11 @@ mod tests {
         BridgeRequestContext, ConflictResolutionRequest, ExpiryAckAction, QueryFilter, RecordType,
         SourceOrigin, UpsertRecordRequest,
     };
-    use crate::sync::rpc::{handle_bridge_rpc, manage_bridge_peers, RateLimiter, ReplayNonceCache};
+    use crate::crypto::bridge_channel::{open_body, seal_body, Direction, Exchange};
+    use crate::sync::rpc::{
+        handle_bridge_rpc as handle_sealed_rpc, manage_bridge_peers, BridgeRpcResponse, RateLimiter,
+        ReplayNonceCache,
+    };
     use crate::vault::schema::run_bounded_pruning;
     use crate::vault::session::{
         reminder_manifest_path, sealed_inbox_path, vault_path, VaultSession,
@@ -215,15 +222,15 @@ mod tests {
     #[test]
     fn ut_exp_01_calendar_month_clamping_and_leap_years() {
         assert_eq!(
-            add_months_clamped(parse_iso_date("2024-01-31").unwrap(), 1),
+            add_months_clamped(parse_iso_date("2024-01-31").unwrap(), 1).unwrap(),
             parse_iso_date("2024-02-29").unwrap()
         );
         assert_eq!(
-            add_months_clamped(parse_iso_date("2025-01-31").unwrap(), 1),
+            add_months_clamped(parse_iso_date("2025-01-31").unwrap(), 1).unwrap(),
             parse_iso_date("2025-02-28").unwrap()
         );
         assert_eq!(
-            add_months_clamped(parse_iso_date("2024-02-29").unwrap(), 12),
+            add_months_clamped(parse_iso_date("2024-02-29").unwrap(), 12).unwrap(),
             parse_iso_date("2025-02-28").unwrap()
         );
         let today = parse_iso_date("2026-12-19").unwrap();
@@ -277,6 +284,40 @@ mod tests {
             )
             .unwrap();
         assert_eq!(renewed.expiry_local_date, "2027-01-22");
+    }
+
+    /// Sends `body` the way akun-mcp does: sealed, re-signed, and with the answer decrypted.
+    fn handle_bridge_rpc(
+        dir: &std::path::Path,
+        session: &mut Option<VaultSession>,
+        nonces: &mut ReplayNonceCache,
+        rl: &mut RateLimiter,
+        body: &str,
+        ctx: &BridgeRequestContext,
+    ) -> BridgeRpcResponse {
+        let peers: serde_json::Value = serde_json::from_str(&ctx.decrypted_peers_json).unwrap();
+        let secret_b64 = peers["peers"][0]["hmac_secret_b64"].as_str().unwrap();
+        let secret = B64.decode(secret_b64).unwrap();
+        let ex = Exchange {
+            client_id: &ctx.client_id,
+            timestamp_utc: ctx.timestamp_utc,
+            nonce: &ctx.nonce,
+        };
+        let sealed = seal_body(&secret, Direction::Request, ex, body).unwrap();
+        let ctx2 = make_signed_ctx(
+            &ctx.decrypted_peers_json,
+            &ctx.client_id,
+            secret_b64,
+            &sealed,
+            &ctx.nonce,
+            ctx.allow_secret_read_active,
+        );
+        let mut resp = handle_sealed_rpc(dir, session, nonces, rl, &sealed, &ctx2);
+        let envelope = serde_json::from_str(&resp.jsonrpc_body).unwrap();
+        resp.jsonrpc_body = open_body(&secret, Direction::Response, ex, &envelope)
+            .unwrap()
+            .to_string();
+        resp
     }
 
     fn make_signed_ctx(

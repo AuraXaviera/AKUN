@@ -13,6 +13,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import id.pribadi.akun.R
+import id.pribadi.akun.core.text
+import id.pribadi.akun.reminder.ExpiryScheduler
 import id.pribadi.akun.bridge.BridgeController
 import id.pribadi.akun.databinding.FragmentBridgeBinding
 import id.pribadi.akun.security.ClipboardGuard
@@ -118,8 +120,8 @@ class BridgeFragment : Fragment() {
             )
             val res = env.data?.optJSONObject("result")
             if (env.ok && res != null) {
-                val fp = res.optString("fingerprint")
-                val uri = res.optString("pairing_uri")
+                val fp = res.text("fingerprint")
+                val uri = res.text("pairing_uri")
                 binding.txtPairingFingerprint.text = "Verification code: $fp"
                 binding.txtPairingUri.text = uri
                 binding.pairingCodeBox.visibility = View.VISIBLE
@@ -137,8 +139,9 @@ class BridgeFragment : Fragment() {
                         if (_binding != null) binding.btnCopyPairingUri.text = getString(R.string.action_copy)
                     }, 2000L)
                 }
-                refreshData()
             }
+            // On failure this shows why the list of paired PCs is unavailable.
+            refreshData()
         }
 
         BridgeController.addListener(bridgeListener)
@@ -174,6 +177,7 @@ class BridgeFragment : Fragment() {
     }
 
     fun refreshData() {
+        if (_binding == null) return
         val act = activity as? MainActivity ?: return
         if (!act.repo.isUnlocked) return
         val ctx = requireContext()
@@ -217,8 +221,8 @@ class BridgeFragment : Fragment() {
                 binding.peersContainer.addView(createInsetHairline(peerInset))
             }
             activePeers++
-            val cid = p.optString("client_id")
-            val label = p.optString("label", "Paired PC")
+            val cid = p.text("client_id")
+            val label = p.text("label").ifBlank { "Paired PC" }
 
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -271,7 +275,11 @@ class BridgeFragment : Fragment() {
         }
         if (activePeers == 0) {
             val emptyTxt = TextView(ctx, null, 0, R.style.Akun_Text_Subhead).apply {
-                text = getString(R.string.empty_peers_body)
+                text = if (peersEnv.ok) {
+                    getString(R.string.empty_peers_body)
+                } else {
+                    peersEnv.errorMessage ?: getString(R.string.error_generic_load)
+                }
                 setPadding(padMd, padMd, padMd, padMd)
             }
             binding.peersContainer.addView(emptyTxt)
@@ -280,110 +288,150 @@ class BridgeFragment : Fragment() {
         // Render pending sync conflicts with humanized field names & 12dp button spacing
         val confEnv = act.repo.drainConflicts()
         val confArr = confEnv.data?.optJSONArray("conflicts") ?: JSONArray()
-        act.updateTabBadges(urgentExpiryCount = null, pendingConflictCount = confArr.length())
+        val rejectedArr = confEnv.data?.optJSONArray("rejected") ?: JSONArray()
+        val reviewCount = confArr.length() + rejectedArr.length()
+        act.updateTabBadges(urgentExpiryCount = null, pendingConflictCount = reviewCount)
 
         binding.conflictsContainer.removeAllViews()
-        val hasConflicts = confArr.length() > 0
+        val hasConflicts = reviewCount > 0
         binding.txtConflictsHeader.visibility = if (hasConflicts) View.VISIBLE else View.GONE
         binding.conflictsContainer.visibility = if (hasConflicts) View.VISIBLE else View.GONE
 
         for (i in 0 until confArr.length()) {
             val c = confArr.optJSONObject(i) ?: continue
-            val conflictId = c.optString("conflict_id")
-            val title = c.optString("record_title")
+            val conflictId = c.text("conflict_id")
+            val title = c.text("record_title")
             val fields = c.optJSONArray("conflicting_fields")
             val fieldNames = (0 until (fields?.length() ?: 0))
                 .mapNotNull { fields?.optString(it)?.takeIf { s -> s.isNotBlank() } }
                 .joinToString(", ") { humanizeConflictField(it) }
 
-            val box = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                background = ContextCompat.getDrawable(ctx, R.drawable.bg_group_container)
-                setPadding(padMd, padMd, padMd, padMd)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = padSm }
-                AkunMotion.applyLightCardElevation(this)
-            }
-
-            val header = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val badge = SquircleIconBadgeView(ctx).apply {
-                layoutParams = LinearLayout.LayoutParams(badgeSm, badgeSm)
-                configure(SquircleIconBadgeView.Tone.WARN, R.drawable.ic_alert_conflict)
-            }
-            val textCol = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = padSm
-                }
-            }
-            val tvTitle = TextView(ctx, null, 0, R.style.Akun_Text_BodyEmphasized).apply {
-                text = title
-            }
-            val tvFields = TextView(ctx, null, 0, R.style.Akun_Text_Meta).apply {
-                text = "Changed fields: $fieldNames"
-                setTextColor(ContextCompat.getColor(ctx, R.color.akun_status_warn))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = resources.getDimensionPixelSize(R.dimen.space_3xs)
-                }
-            }
-            textCol.addView(tvTitle)
-            textCol.addView(tvFields)
-            header.addView(badge)
-            header.addView(textCol)
-
-            // 12dp top gap eliminates descender collision; balanced equal-height action pair
-            val actions = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = padSm
-                }
-            }
-            val btnLocal = Button(ctx, null, 0, R.style.Akun_Button_Tinted).apply {
-                text = getString(R.string.action_keep_local)
-                isAllCaps = false
-                maxLines = 1
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, touchH, 1f).apply {
-                    marginEnd = padXs
-                }
-                AkunMotion.attachPressScale(this)
-                setOnClickListener {
-                    AkunHaptics.confirm(it)
-                    act.repo.resolveConflict(conflictId, "keep_local")
-                    act.refreshAllUnlockedTabs()
-                }
-            }
-            val btnIncoming = Button(ctx, null, 0, R.style.Akun_Button_Secondary).apply {
-                text = getString(R.string.action_accept_incoming)
-                isAllCaps = false
-                maxLines = 1
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, touchH, 1f)
-                AkunMotion.attachPressScale(this)
-                setOnClickListener {
-                    AkunHaptics.confirm(it)
-                    act.repo.resolveConflict(conflictId, "accept_incoming")
-                    act.refreshAllUnlockedTabs()
-                }
-            }
-            actions.addView(btnLocal)
-            actions.addView(btnIncoming)
-
-            box.addView(header)
-            box.addView(actions)
-            binding.conflictsContainer.addView(box)
+            addReviewCard(
+                title = title,
+                detail = "Changed fields: $fieldNames",
+                firstAction = R.string.action_keep_local to { resolve(conflictId, "keep_local") },
+                secondAction = R.string.action_accept_incoming to { resolve(conflictId, "accept_incoming") }
+            )
         }
+
+        // Updates queued by the PC while locked that turned out to be invalid
+        for (i in 0 until rejectedArr.length()) {
+            val r = rejectedArr.optJSONObject(i) ?: continue
+            val rejectId = r.text("reject_id")
+            addReviewCard(
+                title = r.text("label"),
+                detail = getString(R.string.rejected_update_detail, r.text("error_message")),
+                firstAction = R.string.action_save_as_note to { resolve(rejectId, "save_rejected_as_note") },
+                secondAction = R.string.action_discard to { resolve(rejectId, "discard_rejected") }
+            )
+        }
+    }
+
+    private fun resolve(id: String, resolution: String) {
+        val act = activity as? MainActivity ?: return
+        act.repo.resolveConflict(id, resolution)
+        ExpiryScheduler.enqueueImmediateSweep(act)
+        act.refreshAllUnlockedTabs()
+    }
+
+    private fun addReviewCard(
+        title: String,
+        detail: String,
+        firstAction: Pair<Int, () -> Unit>,
+        secondAction: Pair<Int, () -> Unit>
+    ) {
+        val ctx = requireContext()
+        val padMd = resources.getDimensionPixelSize(R.dimen.space_md)
+        val padSm = resources.getDimensionPixelSize(R.dimen.space_sm)
+        val padXs = resources.getDimensionPixelSize(R.dimen.space_xs)
+        val badgeSm = resources.getDimensionPixelSize(R.dimen.badge_size_sm)
+        val touchH = resources.getDimensionPixelSize(R.dimen.touch_target_min)
+
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(ctx, R.drawable.bg_group_container)
+            setPadding(padMd, padMd, padMd, padMd)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = padSm }
+            AkunMotion.applyLightCardElevation(this)
+        }
+
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val badge = SquircleIconBadgeView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(badgeSm, badgeSm)
+            configure(SquircleIconBadgeView.Tone.WARN, R.drawable.ic_alert_conflict)
+        }
+        val textCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = padSm
+            }
+        }
+        val tvTitle = TextView(ctx, null, 0, R.style.Akun_Text_BodyEmphasized).apply {
+            text = title
+        }
+        val tvFields = TextView(ctx, null, 0, R.style.Akun_Text_Meta).apply {
+            text = detail
+            setTextColor(ContextCompat.getColor(ctx, R.color.akun_status_warn))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = resources.getDimensionPixelSize(R.dimen.space_3xs)
+            }
+        }
+        textCol.addView(tvTitle)
+        textCol.addView(tvFields)
+        header.addView(badge)
+        header.addView(textCol)
+
+        // 12dp top gap eliminates descender collision; balanced equal-height action pair
+        val actions = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = padSm
+            }
+        }
+        val btnLocal = Button(ctx, null, 0, R.style.Akun_Button_Tinted).apply {
+            text = getString(firstAction.first)
+            isAllCaps = false
+            maxLines = 1
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, touchH, 1f).apply {
+                marginEnd = padXs
+            }
+            AkunMotion.attachPressScale(this)
+            setOnClickListener {
+                AkunHaptics.confirm(it)
+                firstAction.second()
+            }
+        }
+        val btnIncoming = Button(ctx, null, 0, R.style.Akun_Button_Secondary).apply {
+            text = getString(secondAction.first)
+            isAllCaps = false
+            maxLines = 1
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, touchH, 1f)
+            AkunMotion.attachPressScale(this)
+            setOnClickListener {
+                AkunHaptics.confirm(it)
+                secondAction.second()
+            }
+        }
+        actions.addView(btnLocal)
+        actions.addView(btnIncoming)
+
+        box.addView(header)
+        box.addView(actions)
+        binding.conflictsContainer.addView(box)
     }
 
     private fun createInsetHairline(startMarginPx: Int): View {
@@ -401,6 +449,13 @@ class BridgeFragment : Fragment() {
     private fun humanizeConflictField(raw: String): String = when (raw.trim().lowercase()) {
         "title" -> "Title"
         "notes" -> "Notes"
+        "body" -> "Note body"
+        "recovery_notes" -> "Recovery notes"
+        "eid" -> "EID"
+        "activated_at_utc" -> "Activation date"
+        "started_at_utc" -> "Start date"
+        "grace_days" -> "Grace period"
+        "auto_renew" -> "Auto-renew"
         "service_name" -> "Service"
         "service_domain" -> "Website or domain"
         "email_or_username" -> "Email or username"

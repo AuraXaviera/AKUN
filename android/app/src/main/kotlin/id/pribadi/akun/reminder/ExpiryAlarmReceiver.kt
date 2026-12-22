@@ -11,6 +11,5 @@ class ExpiryAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_EXPIRY_TRIGGER = "id.pribadi.akun.ACTION_EXPIRY_TRIGGER"
-        const val EXTRA_RECORD_ID = "extra_record_id"
     }
 }

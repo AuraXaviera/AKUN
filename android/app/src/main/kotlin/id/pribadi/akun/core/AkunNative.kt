@@ -15,7 +15,7 @@ object AkunNative {
         }
     }
 
-    // 21 logical entrypoints / 22 native JNI functions matching rust/akun-ffi/src/lib.rs
+    // Must match the JNI entrypoints in rust/akun-ffi/src/lib.rs
     @JvmStatic external fun nativeInitEnv(vaultDir: String): ByteArray
     @JvmStatic external fun nativeVaultExists(vaultDir: String): Boolean
     @JvmStatic external fun nativeCreateVault(
@@ -36,6 +36,13 @@ object AkunNative {
         nowUtcMs: Long,
         localOffsetMinutes: Int
     ): ByteArray
+    @JvmStatic external fun nativeImportVault(
+        vaultDir: String,
+        backupBytes: ByteArray,
+        passphraseBytes: ByteArray,
+        nowUtcMs: Long,
+        localOffsetMinutes: Int
+    ): ByteArray
     @JvmStatic external fun nativeExportDekForBio(handle: Long): ByteArray
     @JvmStatic external fun nativeChangePassphrase(
         handle: Long,
@@ -43,7 +50,6 @@ object AkunNative {
         newPassphraseBytes: ByteArray
     ): ByteArray
     @JvmStatic external fun nativeLock(handle: Long): ByteArray
-    @JvmStatic external fun nativeAutoLockIfExpired(handle: Long, nowUtcMs: Long): Boolean
     @JvmStatic external fun nativeQueryRecords(handle: Long, filterJson: String): ByteArray
     @JvmStatic external fun nativeGetRecordDetail(handle: Long, recordId: String): ByteArray
     @JvmStatic external fun nativeRevealSecret(
@@ -60,7 +66,9 @@ object AkunNative {
     @JvmStatic external fun nativeDeleteRecord(
         handle: Long,
         recordId: String,
-        hardDelete: Boolean
+        hardDelete: Boolean,
+        nowUtcMs: Long,
+        localOffsetMinutes: Int
     ): ByteArray
     @JvmStatic external fun nativeEvaluateExpiryQueue(
         handle: Long,
@@ -87,9 +95,14 @@ object AkunNative {
         actionJson: String
     ): ByteArray
     @JvmStatic external fun nativeDrainConflicts(handle: Long): ByteArray
-    @JvmStatic external fun nativeResolveConflict(handle: Long, resolutionJson: String): ByteArray
-    @JvmStatic external fun nativeEvaluateLockedManifest(
-        manifestJson: String,
+    @JvmStatic external fun nativeResolveConflict(
+        handle: Long,
+        resolutionJson: String,
+        nowUtcMs: Long,
+        localOffsetMinutes: Int
+    ): ByteArray
+    @JvmStatic external fun nativeSweepReminders(
+        vaultDir: String,
         localDateIso: String,
         localOffsetMinutes: Int,
         nowUtcMs: Long

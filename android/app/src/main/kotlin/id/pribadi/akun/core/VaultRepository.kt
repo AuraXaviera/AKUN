@@ -1,19 +1,20 @@
 package id.pribadi.akun.core
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import id.pribadi.akun.security.AkunPrefs
+import id.pribadi.akun.security.AutoLock
 import id.pribadi.akun.security.KeystoreBioManager
 import id.pribadi.akun.security.KeystoreBridgeManager
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Arrays
+import java.util.concurrent.CopyOnWriteArraySet
 
 data class AkunEnvelope(
     val ok: Boolean,
@@ -23,8 +24,8 @@ data class AkunEnvelope(
 )
 
 /**
- * Single-flight repository mediating all Rust FFI calls, manifest Mutex serialization,
- * Keystore wrappers, and session handle lifecycle.
+ * Mediates all Rust FFI calls, Keystore wrappers, and the session handle. The Rust core
+ * serializes every call on its own lock.
  */
 class VaultRepository(private val context: Context) {
 
@@ -35,7 +36,7 @@ class VaultRepository(private val context: Context) {
     val bioManager = KeystoreBioManager(context)
     val bridgeKeyManager = KeystoreBridgeManager(context)
 
-    val manifestMutex = Mutex()
+    val autoLock = AutoLock(this)
 
     @Volatile
     private var activeHandle: Long = 0L
@@ -43,7 +44,40 @@ class VaultRepository(private val context: Context) {
     val isUnlocked: Boolean
         get() = activeHandle > 0L
 
-    fun currentHandle(): Long = activeHandle
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val lockListeners = CopyOnWriteArraySet<(Boolean) -> Unit>()
+
+    /** [listener] runs on the main thread with the current state after every lock or unlock. */
+    fun addLockListener(listener: (Boolean) -> Unit) {
+        lockListeners.add(listener)
+    }
+
+    fun removeLockListener(listener: (Boolean) -> Unit) {
+        lockListeners.remove(listener)
+    }
+
+    private fun setHandle(handle: Long) {
+        activeHandle = handle
+        val notify = Runnable { lockListeners.forEach { it(isUnlocked) } }
+        if (Looper.myLooper() == Looper.getMainLooper()) notify.run() else mainHandler.post(notify)
+    }
+
+    private fun onOpened(env: AkunEnvelope) {
+        if (!env.ok) return
+        activeHandle = env.data?.optLong("handle", 0L) ?: 0L
+        syncSettingsToCore()
+        setHandle(activeHandle)
+        // The app may have gone to the background while the key was being derived.
+        autoLock.enforce()
+    }
+
+    /** Parses a session reply. If the core has already locked, the app follows it. */
+    private fun parseSession(handle: Long, raw: ByteArray): AkunEnvelope {
+        val env = parseEnvelope(raw)
+        val coreLocked = env.errorCode == "VAULT_LOCKED" || env.errorCode == "INVALID_HANDLE"
+        if (coreLocked && handle > 0L && handle == activeHandle) setHandle(0L)
+        return env
+    }
 
     fun nowUtcMs(): Long = System.currentTimeMillis()
 
@@ -75,10 +109,7 @@ class VaultRepository(private val context: Context) {
                     localOffsetMinutes()
                 )
             )
-            if (env.ok) {
-                activeHandle = env.data?.optLong("handle", 0L) ?: 0L
-                syncSettingsToCore()
-            }
+            onOpened(env)
             env
         } finally {
             Arrays.fill(passphraseBytes, 0.toByte())
@@ -96,10 +127,7 @@ class VaultRepository(private val context: Context) {
                     localOffsetMinutes()
                 )
             )
-            if (env.ok) {
-                activeHandle = env.data?.optLong("handle", 0L) ?: 0L
-                syncSettingsToCore()
-            }
+            onOpened(env)
             env
         } finally {
             Arrays.fill(passphraseBytes, 0.toByte())
@@ -117,13 +145,30 @@ class VaultRepository(private val context: Context) {
                     localOffsetMinutes()
                 )
             )
-            if (env.ok) {
-                activeHandle = env.data?.optLong("handle", 0L) ?: 0L
-                syncSettingsToCore()
-            }
+            onOpened(env)
             env
         } finally {
             Arrays.fill(dekBytes, 0.toByte())
+        }
+    }
+
+    /** Restores an exported vault. Fails without changes if a vault already exists. */
+    fun importVault(backupBytes: ByteArray, passphraseBytes: ByteArray): AkunEnvelope {
+        AkunNative.ensureLoaded()
+        return try {
+            val env = parseEnvelope(
+                AkunNative.nativeImportVault(
+                    vaultDir.absolutePath,
+                    backupBytes,
+                    passphraseBytes,
+                    nowUtcMs(),
+                    localOffsetMinutes()
+                )
+            )
+            onOpened(env)
+            env
+        } finally {
+            Arrays.fill(passphraseBytes, 0.toByte())
         }
     }
 
@@ -146,40 +191,37 @@ class VaultRepository(private val context: Context) {
     fun lock(): AkunEnvelope {
         AkunNative.ensureLoaded()
         val h = activeHandle
-        activeHandle = 0L
-        return parseEnvelope(AkunNative.nativeLock(h))
+        if (h <= 0L) return AkunEnvelope(true, null, null, null)
+        val env = parseEnvelope(AkunNative.nativeLock(h))
+        setHandle(0L)
+        return env
     }
 
-    fun autoLockIfExpired(): Boolean {
-        val h = activeHandle
-        if (h <= 0L) return true
+    /** Returns every matching record, reading the core's pages until the last one. */
+    fun queryRecords(recordType: String? = null, query: String? = null): AkunEnvelope {
         AkunNative.ensureLoaded()
-        val expired = AkunNative.nativeAutoLockIfExpired(h, nowUtcMs())
-        if (expired) {
-            activeHandle = 0L
+        val all = JSONArray()
+        while (true) {
+            val filter = JSONObject().apply {
+                if (!recordType.isNullOrBlank() && recordType != "all") put("record_type", recordType)
+                if (!query.isNullOrBlank()) put("query", query)
+                put("limit", QUERY_PAGE_SIZE)
+                put("offset", all.length())
+            }
+            val h = activeHandle
+            val env = parseSession(h, AkunNative.nativeQueryRecords(h, filter.toString()))
+            if (!env.ok) return env
+            val page = env.data?.optJSONArray("records") ?: JSONArray()
+            for (i in 0 until page.length()) all.put(page.get(i))
+            if (page.length() < QUERY_PAGE_SIZE) {
+                return AkunEnvelope(true, JSONObject().put("records", all), null, null)
+            }
         }
-        return expired
-    }
-
-    fun queryRecords(
-        recordType: String? = null,
-        query: String? = null,
-        limit: Int = 200,
-        offset: Int = 0
-    ): AkunEnvelope {
-        AkunNative.ensureLoaded()
-        val filter = JSONObject().apply {
-            if (!recordType.isNullOrBlank() && recordType != "all") put("record_type", recordType)
-            if (!query.isNullOrBlank()) put("query", query)
-            put("limit", limit)
-            put("offset", offset)
-        }
-        return parseEnvelope(AkunNative.nativeQueryRecords(activeHandle, filter.toString()))
     }
 
     fun getRecordDetail(recordId: String): AkunEnvelope {
         AkunNative.ensureLoaded()
-        return parseEnvelope(AkunNative.nativeGetRecordDetail(activeHandle, recordId))
+        return parseSession(activeHandle, AkunNative.nativeGetRecordDetail(activeHandle, recordId))
     }
 
     fun revealSecret(recordId: String, fieldName: String): Result<SecretBuffer> {
@@ -190,7 +232,8 @@ class VaultRepository(private val context: Context) {
 
     fun upsertRecord(recordJson: JSONObject): AkunEnvelope {
         AkunNative.ensureLoaded()
-        return parseEnvelope(
+        return parseSession(
+            activeHandle,
             AkunNative.nativeUpsertRecord(
                 activeHandle,
                 recordJson.toString(),
@@ -207,12 +250,22 @@ class VaultRepository(private val context: Context) {
 
     fun deleteRecord(recordId: String, hardDelete: Boolean): AkunEnvelope {
         AkunNative.ensureLoaded()
-        return parseEnvelope(AkunNative.nativeDeleteRecord(activeHandle, recordId, hardDelete))
+        return parseSession(
+            activeHandle,
+            AkunNative.nativeDeleteRecord(
+                activeHandle,
+                recordId,
+                hardDelete,
+                nowUtcMs(),
+                localOffsetMinutes()
+            )
+        )
     }
 
     fun evaluateExpiryQueue(): AkunEnvelope {
         AkunNative.ensureLoaded()
-        return parseEnvelope(
+        return parseSession(
+            activeHandle,
             AkunNative.nativeEvaluateExpiryQueue(
                 activeHandle,
                 localDateIso(),
@@ -224,7 +277,8 @@ class VaultRepository(private val context: Context) {
 
     fun ackExpiryReminder(recordId: String, actionJson: JSONObject): AkunEnvelope {
         AkunNative.ensureLoaded()
-        return parseEnvelope(
+        return parseSession(
+            activeHandle,
             AkunNative.nativeAckExpiryReminder(
                 activeHandle,
                 recordId,
@@ -238,7 +292,7 @@ class VaultRepository(private val context: Context) {
 
     fun drainConflicts(): AkunEnvelope {
         AkunNative.ensureLoaded()
-        return parseEnvelope(AkunNative.nativeDrainConflicts(activeHandle))
+        return parseSession(activeHandle, AkunNative.nativeDrainConflicts(activeHandle))
     }
 
     fun resolveConflict(conflictId: String, resolution: String, acceptFields: List<String> = emptyList()): AkunEnvelope {
@@ -248,20 +302,31 @@ class VaultRepository(private val context: Context) {
             put("resolution", resolution)
             put("accept_fields", JSONArray(acceptFields))
         }
-        return parseEnvelope(AkunNative.nativeResolveConflict(activeHandle, payload.toString()))
+        return parseSession(
+            activeHandle,
+            AkunNative.nativeResolveConflict(
+                activeHandle,
+                payload.toString(),
+                nowUtcMs(),
+                localOffsetMinutes()
+            )
+        )
     }
 
+    @Synchronized
     fun manageBridgePeers(actionJson: JSONObject): AkunEnvelope {
         AkunNative.ensureLoaded()
-        val current = bridgeKeyManager.readDecryptedPeersJson()
-        val env = parseEnvelope(AkunNative.nativeManageBridgePeers(current, actionJson.toString()))
-        if (env.ok) {
-            val updated = env.data?.optString("updated_peers_json", "") ?: ""
-            if (updated.isNotBlank()) {
+        return try {
+            val current = bridgeKeyManager.readDecryptedPeersJson()
+            val env = parseEnvelope(AkunNative.nativeManageBridgePeers(current, actionJson.toString()))
+            val updated = env.data?.text("updated_peers_json").orEmpty()
+            if (env.ok && updated.isNotBlank() && updated != current) {
                 bridgeKeyManager.writeEncryptedPeersJson(updated)
             }
+            env
+        } catch (_: Exception) {
+            AkunEnvelope(false, null, "KEYSTORE_ERROR", "Could not open the paired PC list. Try again.")
         }
-        return env
     }
 
     fun handleBridgeRpc(rpcBody: String, bridgeContextJson: JSONObject): AkunEnvelope {
@@ -275,57 +340,34 @@ class VaultRepository(private val context: Context) {
         )
     }
 
-    suspend fun evaluateLockedManifestAtomic(): AkunEnvelope = manifestMutex.withLock {
+    /** Finds due reminders and records them as sent. Works whether the vault is open or locked. */
+    fun sweepReminders(): AkunEnvelope {
         AkunNative.ensureLoaded()
         if (!manifestFile.exists()) {
-            return@withLock AkunEnvelope(false, null, "MANIFEST_MISSING", "No reminder manifest.")
+            return AkunEnvelope(false, null, "MANIFEST_MISSING", "No reminder manifest.")
         }
-        val raw = manifestFile.readText(StandardCharsets.UTF_8)
-        val genBefore = try {
-            JSONObject(raw).optLong("generation", 0L)
-        } catch (_: Exception) {
-            0L
-        }
-        val env = parseEnvelope(
-            AkunNative.nativeEvaluateLockedManifest(
-                raw,
+        return parseEnvelope(
+            AkunNative.nativeSweepReminders(
+                vaultDir.absolutePath,
                 localDateIso(),
                 localOffsetMinutes(),
                 nowUtcMs()
             )
         )
-        if (env.ok) {
-            val updated = env.data?.optString("updated_manifest_json", "") ?: ""
-            if (updated.isNotBlank()) {
-                // Verify generation did not advance concurrently before replacing
-                val genCurrent = try {
-                    JSONObject(manifestFile.readText(StandardCharsets.UTF_8)).optLong("generation", 0L)
-                } catch (_: Exception) {
-                    genBefore
-                }
-                if (genCurrent == genBefore) {
-                    atomicWriteText(manifestFile, updated)
-                }
-            }
-        }
-        env
     }
 
     fun syncSettingsToCore() {
         if (!isUnlocked) return
-        val existingManifest = if (manifestFile.exists()) {
-            try {
-                JSONObject(manifestFile.readText(StandardCharsets.UTF_8))
-            } catch (_: Exception) {
-                JSONObject()
-            }
-        } else {
-            JSONObject()
+        val manifest = try {
+            JSONObject(manifestFile.readText(StandardCharsets.UTF_8))
+        } catch (_: Exception) {
+            return
         }
-        existingManifest.put("auto_lock_timeout_ms", prefs.autoLockTimeoutMs)
-        existingManifest.put("lockscreen_private", prefs.lockscreenPrivate)
-        existingManifest.put("global_lead_days", JSONArray(prefs.parsedLeadDays()))
-        AkunNative.nativeReconcileManifest(activeHandle, existingManifest.toString())
+        manifest.put("lockscreen_private", prefs.lockscreenPrivate)
+        manifest.put("global_lead_days", JSONArray(prefs.parsedLeadDays()))
+        manifest.put("local_date_iso", localDateIso())
+        manifest.put("local_offset_minutes", localOffsetMinutes())
+        AkunNative.nativeReconcileManifest(activeHandle, manifest.toString())
     }
 
     fun wipeAllLocalData() {
@@ -336,18 +378,9 @@ class VaultRepository(private val context: Context) {
         prefs.biometricInvalidatedNotice = false
     }
 
-    private fun atomicWriteText(target: File, text: String) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        FileOutputStream(tmp).use { fos ->
-            fos.write(text.toByteArray(StandardCharsets.UTF_8))
-            fos.fd.sync()
-        }
-        if (target.exists()) target.delete()
-        tmp.renameTo(target)
-    }
-
     companion object {
+        private const val QUERY_PAGE_SIZE = 500
+
         fun parseEnvelope(rawBytes: ByteArray): AkunEnvelope {
             val str = String(rawBytes, StandardCharsets.UTF_8)
             return try {

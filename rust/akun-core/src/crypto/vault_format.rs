@@ -114,6 +114,16 @@ impl VaultHeader {
     }
 }
 
+/// Header fields the passphrase wrap is bound to. The flags are left at zero because they change
+/// without the passphrase (enabling biometrics); binding them would make the passphrase stop
+/// working. They are still authenticated, as part of the payload AAD.
+fn dek_wrap_aad(header: &VaultHeader) -> [u8; 56] {
+    let mut aad = [0u8; 56];
+    aad.copy_from_slice(&header.to_bytes()[0..56]);
+    aad[10..12].fill(0);
+    aad
+}
+
 pub fn wrap_dek_with_passphrase(
     dek: &[u8; 32],
     passphrase: &[u8],
@@ -137,14 +147,13 @@ pub fn wrap_dek_with_passphrase(
     };
 
     let kek = derive_kek(passphrase, &header.salt, kdf)?;
-    let prefix = header.to_bytes();
     let cipher = XChaCha20Poly1305::new(kek.as_ref().into());
     let wrapped = cipher
         .encrypt(
             XNonce::from_slice(&header.wrapped_dek_nonce),
             Payload {
                 msg: dek.as_slice(),
-                aad: &prefix[0..56],
+                aad: &dek_wrap_aad(&header),
             },
         )
         .map_err(|_| AkunError::HeaderCorruptOrTampered("DEK wrap failed.".into()))?;
@@ -163,14 +172,13 @@ pub fn unwrap_dek_with_passphrase(
     passphrase: &[u8],
 ) -> AkunResult<Zeroizing<[u8; 32]>> {
     let kek = derive_kek(passphrase, &header.salt, header.kdf)?;
-    let raw_header = header.to_bytes();
     let cipher = XChaCha20Poly1305::new(kek.as_ref().into());
     let plain = cipher
         .decrypt(
             XNonce::from_slice(&header.wrapped_dek_nonce),
             Payload {
                 msg: &header.wrapped_dek_passphrase_ct,
-                aad: &raw_header[0..56],
+                aad: &dek_wrap_aad(header),
             },
         )
         .map_err(|_| AkunError::InvalidPassphrase("Master passphrase is incorrect.".into()))?;

@@ -13,6 +13,7 @@ import androidx.core.app.ServiceCompat
 import id.pribadi.akun.AkunApp
 import id.pribadi.akun.R
 import id.pribadi.akun.core.VaultRepository
+import id.pribadi.akun.reminder.ExpiryScheduler
 import id.pribadi.akun.reminder.NotificationPrivacy
 import id.pribadi.akun.ui.MainActivity
 import org.json.JSONObject
@@ -56,7 +57,8 @@ class AkunBridgeService : Service() {
                     .put("action", "AdvanceNonceFloor")
                     .put("now_utc_sec", nowSec)
             )
-            val server = LocalRpcServer(repo) {
+            val server = LocalRpcServer(repo) { vaultChanged ->
+                if (vaultChanged) ExpiryScheduler.enqueueImmediateSweep(this)
                 BridgeController.lastActivityMs = System.currentTimeMillis()
                 resetIdleTimer()
                 BridgeController.notifyStateChanged()

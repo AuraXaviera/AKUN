@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.AccessibilityDelegateCompat
@@ -31,11 +33,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import id.pribadi.akun.AkunApp
 import id.pribadi.akun.R
 import id.pribadi.akun.bridge.BridgeController
+import id.pribadi.akun.core.AkunEnvelope
 import id.pribadi.akun.core.SecretBuffer
 import id.pribadi.akun.core.VaultRepository
+import id.pribadi.akun.core.text
 import id.pribadi.akun.databinding.ActivityMainBinding
 import id.pribadi.akun.databinding.SheetRecordDetailBinding
 import id.pribadi.akun.databinding.SheetRecordEditorBinding
@@ -47,7 +53,12 @@ import id.pribadi.akun.ui.components.AkunMotion
 import id.pribadi.akun.ui.components.IosSegmentedControl
 import id.pribadi.akun.ui.components.SquircleIconBadgeView
 import id.pribadi.akun.ui.components.VaulSheetController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.time.LocalDate
 import java.util.Arrays
 
@@ -66,19 +77,37 @@ class MainActivity : FragmentActivity() {
     private var lockPassVisible = false
     private var isFirstRunCreate = false
 
-    private val activeSecretBuffers = mutableListOf<SecretBuffer>()
+    /** Backup chosen on the first-run screen. While set, the lock screen asks for its passphrase. */
+    private var pendingRestoreUri: Uri? = null
+    private var lockBusy = false
+
+    /** One entry per secret on screen. Each zeroes its buffer and puts the mask back. */
+    private val visibleSecrets = mutableListOf<() -> Unit>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val vaultFragment = VaultHomeFragment()
-    private val expiringFragment = ExpiringFragment()
-    private val bridgeFragment = BridgeFragment()
-    private val settingsFragment = SettingsFragment()
+    // Looked up by tag, because Android recreates the fragments itself after a rotation.
+    private val vaultFragment get() = tabFragment<VaultHomeFragment>("vault")
+    private val expiringFragment get() = tabFragment<ExpiringFragment>("expiring")
+    private val bridgeFragment get() = tabFragment<BridgeFragment>("bridge")
+    private val settingsFragment get() = tabFragment<SettingsFragment>("settings")
+
+    private inline fun <reified T : Fragment> tabFragment(tag: String): T? =
+        supportFragmentManager.findFragmentByTag(tag) as? T
+
+    private val lockListener: (Boolean) -> Unit = { unlocked ->
+        if (!unlocked) {
+            clearSensitiveUi()
+            renderLockOrUnlockedState()
+        } else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            onVaultUnlocked()
+        }
+    }
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ ->
         updateBridgeNoNotifBanner()
-        if (expiringFragment.isAdded) expiringFragment.refreshData()
+        expiringFragment?.refreshData()
     }
 
     private val exportVaultLauncher = registerForActivityResult(
@@ -86,13 +115,24 @@ class MainActivity : FragmentActivity() {
     ) { uri ->
         if (uri != null && repo.vaultFile.exists()) {
             try {
-                contentResolver.openOutputStream(uri)?.use { out ->
+                // "wt" truncates: leftovers of a longer old file would corrupt the backup.
+                val stream = contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+                stream.use { out ->
                     repo.vaultFile.inputStream().use { inp -> inp.copyTo(out) }
                 }
-                settingsFragment.showStatus(getString(R.string.msg_backup_exported))
+                settingsFragment?.showStatus(getString(R.string.msg_backup_exported))
             } catch (_: Exception) {
-                settingsFragment.showStatus(getString(R.string.msg_backup_export_failed))
+                settingsFragment?.showStatus(getString(R.string.msg_backup_export_failed))
             }
+        }
+    }
+
+    private val restoreBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingRestoreUri = uri
+            refreshLockScreenUi()
         }
     }
 
@@ -106,7 +146,15 @@ class MainActivity : FragmentActivity() {
 
         configureEdgeToEdge()
 
-        pendingRouteTab = intent?.getStringExtra(NotificationPrivacy.EXTRA_TARGET_TAB)
+        // Typed secrets must not end up in the saved instance state.
+        binding.sheetBodyContainer.isSaveFromParentEnabled = false
+
+        if (savedInstanceState == null) {
+            pendingRouteTab = intent?.getStringExtra(NotificationPrivacy.EXTRA_TARGET_TAB)
+        } else {
+            activeTab = savedInstanceState.getString(STATE_ACTIVE_TAB, activeTab)
+            pendingRestoreUri = savedInstanceState.getString(STATE_RESTORE_URI)?.let(Uri::parse)
+        }
 
         setupLockScreen()
         setupBottomTabs()
@@ -117,7 +165,7 @@ class MainActivity : FragmentActivity() {
             AkunHaptics.impact(it)
             BridgeController.stopBridge(this)
             updateBridgeNoNotifBanner()
-            if (bridgeFragment.isAdded) bridgeFragment.refreshData()
+            bridgeFragment?.refreshData()
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -133,7 +181,19 @@ class MainActivity : FragmentActivity() {
             }
         })
 
-        renderLockOrUnlockedState()
+        repo.addLockListener(lockListener)
+        if (repo.isUnlocked) onVaultUnlocked() else renderLockOrUnlockedState()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_ACTIVE_TAB, activeTab)
+        outState.putString(STATE_RESTORE_URI, pendingRestoreUri?.toString())
+    }
+
+    override fun onDestroy() {
+        repo.removeLockListener(lockListener)
+        super.onDestroy()
     }
 
     private fun configureEdgeToEdge() {
@@ -192,38 +252,54 @@ class MainActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        ClipboardGuard.hasFocus = hasFocus
         if (hasFocus) {
             ClipboardGuard.checkExpiredOnFocus(this)
         }
     }
 
+    override fun onStart() {
+        // Before anything is drawn, in case the timer was paused by deep sleep.
+        repo.autoLock.enforce()
+        super.onStart()
+    }
+
     override fun onStop() {
         super.onStop()
-        closeAllSecretBuffers()
+        ClipboardGuard.hasFocus = false
+        hideAllSecrets()
     }
 
     override fun onResume() {
         super.onResume()
         WindowSecurity.apply(this, repo.prefs.flagSecureEnabled)
-        if (repo.isUnlocked && repo.autoLockIfExpired()) {
-            BridgeController.disableSecretRead()
+        if (!repo.isUnlocked) {
             renderLockOrUnlockedState()
-        } else if (repo.isUnlocked) {
+        } else if (binding.unlockedShell.visibility != View.VISIBLE) {
+            // Unlocking finished while the activity was stopped.
+            onVaultUnlocked()
+        } else {
             updateBridgeNoNotifBanner()
             refreshAllUnlockedTabs()
-        } else {
-            refreshLockScreenUi()
         }
     }
 
-    private fun closeAllSecretBuffers() {
-        activeSecretBuffers.forEach { buf ->
-            try {
-                buf.close()
-            } catch (_: Exception) {
-            }
+    private fun hideAllSecrets() {
+        val hide = visibleSecrets.toList()
+        visibleSecrets.clear()
+        hide.forEach { it() }
+    }
+
+    private fun clearSensitiveUi() {
+        dismissSheet(animated = false)
+        binding.undoBar.hide()
+        // The lists hold decrypted titles, emails, and numbers.
+        val fm = supportFragmentManager
+        if (!fm.isDestroyed && vaultFragment != null) {
+            val tx = fm.beginTransaction()
+            TAB_TAGS.mapNotNull(fm::findFragmentByTag).forEach(tx::remove)
+            tx.commitAllowingStateLoss()
         }
-        activeSecretBuffers.clear()
     }
 
     fun requestNotificationPermissionContextually() {
@@ -306,6 +382,17 @@ class MainActivity : FragmentActivity() {
             onLockPrimaryClicked()
         }
 
+        AkunMotion.attachPressScale(lock.btnRestoreBackup)
+        lock.btnRestoreBackup.setOnClickListener {
+            AkunHaptics.selection(it)
+            if (pendingRestoreUri != null) {
+                pendingRestoreUri = null
+                refreshLockScreenUi()
+            } else {
+                restoreBackupLauncher.launch(arrayOf("*/*"))
+            }
+        }
+
         lock.btnUseBiometrics.setOnClickListener {
             AkunHaptics.selection(it)
             triggerBiometricUnlock()
@@ -333,8 +420,17 @@ class MainActivity : FragmentActivity() {
         val lock = binding.lockScreen
         val env = repo.initEnv()
         val vaultExists = env.ok && env.data?.optBoolean("vault_exists", false) == true
-        isFirstRunCreate = !vaultExists
+        if (vaultExists) pendingRestoreUri = null
+        val restoring = pendingRestoreUri != null
+        isFirstRunCreate = !vaultExists && !restoring
 
+        lock.btnRestoreBackup.visibility = if (vaultExists) View.GONE else View.VISIBLE
+        lock.btnRestoreBackup.setText(
+            if (restoring) R.string.action_create_instead else R.string.action_restore_backup
+        )
+        lock.editPassphrase.setHint(
+            if (isFirstRunCreate) R.string.hint_create_passphrase else R.string.hint_enter_passphrase
+        )
         lockPassVisible = false
         applyPasswordVisibility(lock.editPassphrase, lock.btnTogglePassVisibility, visible = false, monospace = false)
         lock.txtLockError.text = ""
@@ -347,6 +443,15 @@ class MainActivity : FragmentActivity() {
             lock.btnLockPrimary.text = getString(R.string.action_create_vault)
             lock.btnUseBiometrics.visibility = View.GONE
             lock.lockContextBanner.visibility = View.GONE
+        } else if (restoring) {
+            lock.confirmPassContainer.visibility = View.GONE
+            lock.btnLockPrimary.text = getString(R.string.action_restore_vault)
+            lock.btnUseBiometrics.visibility = View.GONE
+            lock.badgeLockNotice.configure(SquircleIconBadgeView.Tone.ACCENT, R.drawable.ic_export)
+            lock.lockContextBanner.background =
+                ContextCompat.getDrawable(this, R.drawable.bg_group_container)
+            lock.txtLockContextBanner.text = getString(R.string.restore_backup_notice)
+            lock.lockContextBanner.visibility = View.VISIBLE
         } else {
             lock.confirmPassContainer.visibility = View.GONE
             lock.btnLockPrimary.text = getString(R.string.action_unlock)
@@ -379,6 +484,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun onLockPrimaryClicked() {
+        if (lockBusy) return
         val lock = binding.lockScreen
         val passBytes = SecretBuffer.extractAndClearEditable(lock.editPassphrase.text)
         if (passBytes.isEmpty()) {
@@ -386,38 +492,86 @@ class MainActivity : FragmentActivity() {
             return
         }
 
+        val restoreUri = pendingRestoreUri
         if (isFirstRunCreate) {
             val confirmBytes = SecretBuffer.extractAndClearEditable(lock.editConfirmPassphrase.text)
-            try {
-                if (passBytes.size < 6) {
-                    showLockError(getString(R.string.err_passphrase_short))
-                    return
-                }
-                if (!passBytes.contentEquals(confirmBytes)) {
-                    showLockError(getString(R.string.err_passphrase_mismatch))
-                    return
-                }
-            } finally {
-                Arrays.fill(confirmBytes, 0.toByte())
+            val problem = when {
+                SecretBuffer.charCount(passBytes) < MIN_PASSPHRASE_CHARS -> R.string.err_passphrase_short
+                !passBytes.contentEquals(confirmBytes) -> R.string.err_passphrase_mismatch
+                else -> null
             }
-            val env = repo.createVault(passBytes)
-            if (env.ok) {
-                AkunHaptics.confirm(lock.btnLockPrimary)
-                onVaultUnlocked(pendingConflicts = 0)
-            } else {
-                showLockError(env.errorMessage ?: getString(R.string.err_vault_create))
+            Arrays.fill(confirmBytes, 0.toByte())
+            if (problem != null) {
+                Arrays.fill(passBytes, 0.toByte())
+                showLockError(getString(problem))
+                return
+            }
+            openVault(R.string.err_vault_create) { repo.createVault(passBytes) }
+        } else if (restoreUri != null) {
+            openVault(R.string.err_restore_read) {
+                val backup = readBackup(restoreUri)
+                if (backup != null) {
+                    repo.importVault(backup, passBytes)
+                } else {
+                    Arrays.fill(passBytes, 0.toByte())
+                    AkunEnvelope(false, null, null, null)
+                }
             }
         } else {
-            val env = repo.unlockWithPassphrase(passBytes)
-            if (env.ok) {
-                AkunHaptics.confirm(lock.btnLockPrimary)
-                repo.prefs.biometricInvalidatedNotice = false
-                val conflicts = env.data?.optInt("pending_conflicts", 0) ?: 0
-                onVaultUnlocked(pendingConflicts = conflicts)
-            } else {
-                showLockError(env.errorMessage ?: getString(R.string.err_passphrase_wrong))
+            openVault(R.string.err_passphrase_wrong) {
+                repo.unlockWithPassphrase(passBytes).also {
+                    if (it.ok) repo.prefs.biometricInvalidatedNotice = false
+                }
             }
         }
+    }
+
+    /**
+     * Runs [open] off the main thread, because deriving the key takes about a second on slow
+     * phones. Success reaches the UI through [lockListener], also if this activity is recreated.
+     */
+    private fun openVault(@StringRes fallbackError: Int, open: () -> AkunEnvelope) {
+        setLockBusy(true)
+        lifecycleScope.launch {
+            val env = withContext(Dispatchers.IO) { open() }
+            setLockBusy(false)
+            if (env.ok) {
+                AkunHaptics.confirm(binding.lockScreen.btnLockPrimary)
+            } else {
+                showLockError(env.errorMessage ?: getString(fallbackError))
+            }
+        }
+    }
+
+    private fun setLockBusy(busy: Boolean) {
+        lockBusy = busy
+        val lock = binding.lockScreen
+        listOf(
+            lock.btnLockPrimary,
+            lock.btnUseBiometrics,
+            lock.btnRestoreBackup,
+            lock.editPassphrase,
+            lock.editConfirmPassphrase
+        ).forEach { it.isEnabled = !busy }
+        lock.btnLockPrimary.alpha = if (busy) 0.6f else 1f
+    }
+
+    /** Returns null when the file cannot be read or is too large to be a vault. */
+    private fun readBackup(uri: Uri): ByteArray? = try {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var tooLarge = false
+            while (!tooLarge) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                tooLarge = out.size() > MAX_BACKUP_BYTES
+            }
+            if (tooLarge) null else out.toByteArray()
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun triggerBiometricUnlock() {
@@ -427,14 +581,7 @@ class MainActivity : FragmentActivity() {
             subtitle = getString(R.string.bio_prompt_subtitle),
             negativeText = getString(R.string.bio_prompt_negative),
             onDekUnwrapped = { dek ->
-                val env = repo.unlockWithDek(dek)
-                if (env.ok) {
-                    AkunHaptics.confirm(binding.lockScreen.btnUseBiometrics)
-                    val conflicts = env.data?.optInt("pending_conflicts", 0) ?: 0
-                    onVaultUnlocked(pendingConflicts = conflicts)
-                } else {
-                    showLockError(env.errorMessage ?: getString(R.string.err_bio_unlock))
-                }
+                openVault(R.string.err_bio_unlock) { repo.unlockWithDek(dek) }
             },
             onInvalidated = {
                 repo.prefs.biometricInvalidatedNotice = true
@@ -457,10 +604,9 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getDrawable(this, R.drawable.bg_input_well_error)
     }
 
-    private fun onVaultUnlocked(pendingConflicts: Int) {
+    private fun onVaultUnlocked() {
         ExpiryScheduler.ensurePeriodicSweep(this)
         renderLockOrUnlockedState()
-        updateTabBadges(urgentExpiryCount = null, pendingConflictCount = pendingConflicts)
         val route = pendingRouteTab
         pendingRouteTab = null
         if (!route.isNullOrBlank()) {
@@ -471,19 +617,14 @@ class MainActivity : FragmentActivity() {
     }
 
     fun lockVaultNow() {
-        closeAllSecretBuffers()
-        dismissSheet(animated = false)
-        binding.undoBar.hide()
         BridgeController.disableSecretRead()
         repo.lock()
-        renderLockOrUnlockedState()
     }
 
     fun wipeVaultAndRelock() {
-        closeAllSecretBuffers()
-        dismissSheet(animated = false)
         BridgeController.stopBridge(this)
         repo.wipeAllLocalData()
+        ExpiryScheduler.setNextAlarm(this, null)
         renderLockOrUnlockedState()
     }
 
@@ -502,15 +643,19 @@ class MainActivity : FragmentActivity() {
 
     private fun ensureFragmentsAttached() {
         val fm = supportFragmentManager
-        if (fm.findFragmentByTag("vault") == null) {
+        fm.executePendingTransactions() // finishes a removal queued by a recent lock
+        if (vaultFragment == null) {
+            val expiring = ExpiringFragment()
+            val bridge = BridgeFragment()
+            val settings = SettingsFragment()
             fm.beginTransaction()
-                .add(R.id.fragmentContainer, vaultFragment, "vault")
-                .add(R.id.fragmentContainer, expiringFragment, "expiring")
-                .hide(expiringFragment)
-                .add(R.id.fragmentContainer, bridgeFragment, "bridge")
-                .hide(bridgeFragment)
-                .add(R.id.fragmentContainer, settingsFragment, "settings")
-                .hide(settingsFragment)
+                .add(R.id.fragmentContainer, VaultHomeFragment(), "vault")
+                .add(R.id.fragmentContainer, expiring, "expiring")
+                .hide(expiring)
+                .add(R.id.fragmentContainer, bridge, "bridge")
+                .hide(bridge)
+                .add(R.id.fragmentContainer, settings, "settings")
+                .hide(settings)
                 .commitNow()
         }
     }
@@ -536,15 +681,11 @@ class MainActivity : FragmentActivity() {
         ensureFragmentsAttached()
         activeTab = tab
 
-        val target: Fragment = when (tab) {
-            "expiring" -> expiringFragment
-            "bridge" -> bridgeFragment
-            "settings" -> settingsFragment
-            else -> vaultFragment
-        }
+        val target = if (tab in TAB_TAGS) tab else "vault"
         val tx = supportFragmentManager.beginTransaction()
-        listOf(vaultFragment, expiringFragment, bridgeFragment, settingsFragment).forEach { frag ->
-            if (frag === target) tx.show(frag) else tx.hide(frag)
+        TAB_TAGS.forEach { tag ->
+            val frag = supportFragmentManager.findFragmentByTag(tag) ?: return@forEach
+            if (tag == target) tx.show(frag) else tx.hide(frag)
         }
         tx.commitNow()
 
@@ -587,10 +728,10 @@ class MainActivity : FragmentActivity() {
 
     fun refreshAllUnlockedTabs() {
         if (!repo.isUnlocked) return
-        if (vaultFragment.isAdded) vaultFragment.refreshData()
-        if (expiringFragment.isAdded) expiringFragment.refreshData()
-        if (bridgeFragment.isAdded) bridgeFragment.refreshData()
-        if (settingsFragment.isAdded) settingsFragment.refreshData()
+        vaultFragment?.refreshData()
+        expiringFragment?.refreshData()
+        bridgeFragment?.refreshData()
+        settingsFragment?.refreshData()
     }
 
     // =========================================================================
@@ -620,7 +761,7 @@ class MainActivity : FragmentActivity() {
             dragHandleViews = listOf(binding.sheetGrabberArea, binding.sheetHeaderBar),
             backgroundScaleTarget = binding.unlockedShell,
             onDismissed = {
-                closeAllSecretBuffers()
+                hideAllSecrets()
                 binding.sheetBodyContainer.removeAllViews()
             }
         )
@@ -633,7 +774,7 @@ class MainActivity : FragmentActivity() {
         detent: VaulSheetController.Detent = VaulSheetController.Detent.LARGE,
         onPrimaryClick: (() -> Unit)? = null
     ) {
-        closeAllSecretBuffers()
+        hideAllSecrets()
         binding.txtSheetTitle.text = title
         if (primaryLabel != null && onPrimaryClick != null) {
             binding.btnSheetPrimary.visibility = View.VISIBLE
@@ -650,7 +791,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun dismissSheet(animated: Boolean = true) {
-        closeAllSecretBuffers()
+        hideAllSecrets()
         if (::sheetController.isInitialized && sheetController.isShowing) {
             sheetController.dismiss(animated)
         } else {
@@ -668,9 +809,9 @@ class MainActivity : FragmentActivity() {
         val detail = env.data ?: return
         val sheetBinding = SheetRecordDetailBinding.inflate(LayoutInflater.from(this))
 
-        val rtype = detail.optString("record_type")
-        val title = detail.optString("title")
-        val notes = detail.optString("notes", "")
+        val rtype = detail.text("record_type")
+        val title = detail.text("title")
+        val notes = detail.text("notes")
 
         sheetBinding.badgeDetailCategory.configureForRecordType(rtype)
         sheetBinding.txtDetailTitle.text = title
@@ -707,44 +848,50 @@ class MainActivity : FragmentActivity() {
 
         val cred = detail.optJSONObject("credential")
         if (cred != null) {
-            addDetailRow(fields, getString(R.string.label_service_name), cred.optString("service_name"), monospace = false, copyable = false)
-            if (cred.optString("service_domain").isNotBlank()) {
-                addDetailRow(fields, getString(R.string.label_service_domain), cred.optString("service_domain"), monospace = false, copyable = true)
+            addDetailRow(fields, getString(R.string.label_service_name), cred.text("service_name"), monospace = false, copyable = false)
+            if (cred.text("service_domain").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_service_domain), cred.text("service_domain"), monospace = false, copyable = true)
             }
-            addDetailRow(fields, getString(R.string.label_email_username), cred.optString("email_or_username"), monospace = false, copyable = true)
+            addDetailRow(fields, getString(R.string.label_email_username), cred.text("email_or_username"), monospace = false, copyable = true)
             if (cred.optBoolean("has_password", false)) {
                 addSecretRow(fields, recordId, "password_secret", getString(R.string.label_password))
             }
             if (cred.optBoolean("has_totp", false)) {
                 addSecretRow(fields, recordId, "totp_secret", getString(R.string.label_totp))
             }
+            if (cred.optBoolean("has_recovery_notes", false)) {
+                addSecretRow(fields, recordId, "recovery_notes", getString(R.string.label_recovery_notes))
+            }
         }
 
         val esim = detail.optJSONObject("esim")
         if (esim != null) {
-            addDetailRow(fields, getString(R.string.label_carrier), esim.optString("carrier_name"), monospace = false, copyable = false)
-            addDetailRow(fields, getString(R.string.label_phone_e164), esim.optString("phone_number_e164"), monospace = true, copyable = true)
-            if (esim.optString("iccid").isNotBlank()) {
-                addDetailRow(fields, getString(R.string.label_iccid), esim.optString("iccid"), monospace = true, copyable = true)
+            addDetailRow(fields, getString(R.string.label_carrier), esim.text("carrier_name"), monospace = false, copyable = false)
+            addDetailRow(fields, getString(R.string.label_phone_e164), esim.text("phone_number_e164"), monospace = true, copyable = true)
+            if (esim.text("iccid").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_iccid), esim.text("iccid"), monospace = true, copyable = true)
             }
-            if (esim.optString("plan_name").isNotBlank()) {
-                addDetailRow(fields, getString(R.string.label_plan_name), esim.optString("plan_name"), monospace = false, copyable = false)
+            if (esim.text("eid").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_eid), esim.text("eid"), monospace = true, copyable = true)
             }
-            if (esim.optString("expiry_local_date").isNotBlank()) {
-                addDetailRow(fields, getString(R.string.label_expiry_date), esim.optString("expiry_local_date"), monospace = false, copyable = false)
+            if (esim.text("plan_name").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_plan_name), esim.text("plan_name"), monospace = false, copyable = false)
+            }
+            if (esim.text("expiry_local_date").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_expiry_date), esim.text("expiry_local_date"), monospace = false, copyable = false)
             }
         }
 
         val vpn = detail.optJSONObject("vpn_proxy")
         if (vpn != null) {
-            addDetailRow(fields, getString(R.string.label_provider), vpn.optString("provider_name"), monospace = false, copyable = false)
-            if (vpn.optString("protocol").isNotBlank()) {
-                addDetailRow(fields, getString(R.string.label_protocol), vpn.optString("protocol"), monospace = false, copyable = false)
+            addDetailRow(fields, getString(R.string.label_provider), vpn.text("provider_name"), monospace = false, copyable = false)
+            if (vpn.text("protocol").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_protocol), vpn.text("protocol"), monospace = false, copyable = false)
             }
-            if (vpn.optString("endpoint_host").isNotBlank()) {
-                addDetailRow(fields, getString(R.string.label_endpoint), vpn.optString("endpoint_host"), monospace = true, copyable = true)
+            if (vpn.text("endpoint_host").isNotBlank()) {
+                addDetailRow(fields, getString(R.string.label_endpoint), vpn.text("endpoint_host"), monospace = true, copyable = true)
             }
-            addDetailRow(fields, getString(R.string.label_expiry_date), vpn.optString("expiry_local_date"), monospace = false, copyable = false)
+            addDetailRow(fields, getString(R.string.label_expiry_date), vpn.text("expiry_local_date"), monospace = false, copyable = false)
             if (vpn.optBoolean("has_config_secret", false)) {
                 addSecretRow(fields, recordId, "config_secret", getString(R.string.label_config_secret))
             }
@@ -752,8 +899,8 @@ class MainActivity : FragmentActivity() {
 
         val sub = detail.optJSONObject("subscription")
         if (sub != null) {
-            addDetailRow(fields, getString(R.string.label_provider), sub.optString("vendor_name"), monospace = false, copyable = false)
-            addDetailRow(fields, getString(R.string.label_expiry_date), sub.optString("expiry_local_date"), monospace = false, copyable = false)
+            addDetailRow(fields, getString(R.string.label_provider), sub.text("vendor_name"), monospace = false, copyable = false)
+            addDetailRow(fields, getString(R.string.label_expiry_date), sub.text("expiry_local_date"), monospace = false, copyable = false)
         }
 
         if (notes.isNotBlank()) {
@@ -773,11 +920,11 @@ class MainActivity : FragmentActivity() {
             sheetBinding.detailLinkedContainer.visibility = View.VISIBLE
             addNavigableLinkRow(
                 container = sheetBinding.detailLinkedContainer,
-                recordType = linkedAcc.optString("record_type", "credential"),
-                title = linkedAcc.optString("service_name"),
-                subtitle = linkedAcc.optString("email_or_username")
+                recordType = linkedAcc.text("record_type").ifBlank { "credential" },
+                title = linkedAcc.text("service_name"),
+                subtitle = linkedAcc.text("email_or_username")
             ) {
-                openRecordDetailSheet(linkedAcc.optString("id"))
+                openRecordDetailSheet(linkedAcc.text("id"))
             }
         } else if (linkedServices != null && linkedServices.length() > 0) {
             sheetBinding.txtDetailLinkedHeader.text = getString(R.string.section_linked_services)
@@ -787,11 +934,11 @@ class MainActivity : FragmentActivity() {
                 val svc = linkedServices.optJSONObject(i) ?: continue
                 addNavigableLinkRow(
                     container = sheetBinding.detailLinkedContainer,
-                    recordType = svc.optString("record_type", "subscription"),
-                    title = svc.optString("provider", svc.optString("title")),
-                    subtitle = svc.optString("identifier")
+                    recordType = svc.text("record_type").ifBlank { "subscription" },
+                    title = svc.text("provider").ifBlank { svc.text("title") },
+                    subtitle = svc.text("identifier")
                 ) {
-                    openRecordDetailSheet(svc.optString("id"))
+                    openRecordDetailSheet(svc.text("id"))
                 }
             }
         }
@@ -802,10 +949,12 @@ class MainActivity : FragmentActivity() {
             AkunHaptics.impact(it)
             val del = repo.deleteRecord(recordId, hardDelete = false)
             if (del.ok) {
+                ExpiryScheduler.enqueueImmediateSweep(this)
                 dismissSheet()
                 refreshAllUnlockedTabs()
                 binding.undoBar.show(getString(R.string.msg_record_archived)) {
                     repo.restoreArchivedRecord(recordId)
+                    ExpiryScheduler.enqueueImmediateSweep(this)
                     refreshAllUnlockedTabs()
                 }
             }
@@ -918,29 +1067,34 @@ class MainActivity : FragmentActivity() {
         }
         val tvLabel = TextView(this, null, 0, R.style.Akun_Text_Meta).apply { text = label }
         val tvVal = TextView(this, null, 0, R.style.Akun_Text_Monospace).apply {
-            text = "••••••••••••"
+            text = SECRET_MASK
         }
         col.addView(tvLabel)
         col.addView(tvVal)
         row.addView(col)
 
-        var revealedBuf: SecretBuffer? = null
+        var hide: (() -> Unit)? = null
         val btnReveal = createCompactActionPill(getString(R.string.action_reveal)).apply {
             (layoutParams as LinearLayout.LayoutParams).marginEnd = gap
             setOnClickListener {
                 AkunHaptics.impact(it)
-                if (revealedBuf == null) {
+                val hideNow = hide
+                if (hideNow != null) {
+                    visibleSecrets.remove(hideNow)
+                    hideNow()
+                } else {
                     repo.revealSecret(recordId, fieldName).onSuccess { buf ->
-                        revealedBuf = buf
-                        activeSecretBuffers.add(buf)
                         tvVal.text = buf.asCharSequence()
                         text = getString(R.string.action_hide)
+                        val mask = {
+                            buf.close()
+                            tvVal.text = SECRET_MASK
+                            text = getString(R.string.action_reveal)
+                            hide = null
+                        }
+                        hide = mask
+                        visibleSecrets.add(mask)
                     }
-                } else {
-                    revealedBuf?.close()
-                    revealedBuf = null
-                    tvVal.text = "••••••••••••"
-                    text = getString(R.string.action_reveal)
                 }
             }
         }
@@ -1015,7 +1169,7 @@ class MainActivity : FragmentActivity() {
 
     fun openRecordEditorSheet(existing: JSONObject?, presetType: String = "credential") {
         val ed = SheetRecordEditorBinding.inflate(LayoutInflater.from(this))
-        var selectedType = existing?.optString("record_type") ?: presetType
+        var selectedType = existing?.text("record_type") ?: presetType
         var selectedMonths: Int? = null
         var editorSecretVisible = false
 
@@ -1147,42 +1301,45 @@ class MainActivity : FragmentActivity() {
 
         // Prepopulate non-secret fields when editing (NEVER prepopulate password per Apple HIG entering-data.md)
         if (existing != null) {
-            ed.editEditorNotes.setText(existing.optString("notes", ""))
-            existing.optJSONObject("linked_account")?.optString("email_or_username")?.let {
+            ed.editEditorNotes.setText(existing.text("notes"))
+            existing.optJSONObject("linked_account")?.text("email_or_username")?.let {
                 ed.editEditorLinkedEmail.setText(it)
             }
             when (selectedType) {
                 "credential" -> {
                     val c = existing.optJSONObject("credential")
-                    ed.editEditorPrimary.setText(c?.optString("service_name") ?: existing.optString("title"))
-                    ed.editEditorSecondary.setText(c?.optString("email_or_username") ?: "")
-                    ed.editEditorDomain.setText(c?.optString("service_domain") ?: "")
+                    ed.editEditorPrimary.setText(c?.text("service_name") ?: existing.text("title"))
+                    ed.editEditorSecondary.setText(c?.text("email_or_username") ?: "")
+                    ed.editEditorDomain.setText(c?.text("service_domain") ?: "")
                 }
                 "esim" -> {
                     val e = existing.optJSONObject("esim")
-                    ed.editEditorPrimary.setText(e?.optString("carrier_name") ?: existing.optString("title"))
-                    ed.editEditorSecondary.setText(e?.optString("phone_number_e164") ?: "")
-                    ed.editEditorDomain.setText(e?.optString("iccid") ?: "")
-                    ed.editEditorExpiryDate.setText(e?.optString("expiry_local_date") ?: "")
+                    ed.editEditorPrimary.setText(e?.text("carrier_name") ?: existing.text("title"))
+                    ed.editEditorSecondary.setText(e?.text("phone_number_e164") ?: "")
+                    ed.editEditorDomain.setText(e?.text("iccid") ?: "")
+                    ed.editEditorExpiryDate.setText(e?.text("expiry_local_date") ?: "")
                 }
                 "vpn_proxy" -> {
                     val v = existing.optJSONObject("vpn_proxy")
-                    ed.editEditorPrimary.setText(v?.optString("provider_name") ?: existing.optString("title"))
-                    ed.editEditorSecondary.setText(v?.optString("protocol") ?: "")
-                    ed.editEditorDomain.setText(v?.optString("endpoint_host") ?: "")
-                    ed.editEditorExpiryDate.setText(v?.optString("expiry_local_date") ?: "")
+                    ed.editEditorPrimary.setText(v?.text("provider_name") ?: existing.text("title"))
+                    ed.editEditorSecondary.setText(v?.text("protocol") ?: "")
+                    ed.editEditorDomain.setText(v?.text("endpoint_host") ?: "")
+                    ed.editEditorExpiryDate.setText(v?.text("expiry_local_date") ?: "")
                 }
                 "subscription" -> {
                     val s = existing.optJSONObject("subscription")
-                    ed.editEditorPrimary.setText(s?.optString("vendor_name") ?: existing.optString("title"))
-                    ed.editEditorExpiryDate.setText(s?.optString("expiry_local_date") ?: "")
+                    ed.editEditorPrimary.setText(s?.text("vendor_name") ?: existing.text("title"))
+                    ed.editEditorExpiryDate.setText(s?.text("expiry_local_date") ?: "")
                 }
                 else -> {
-                    ed.editEditorPrimary.setText(existing.optString("title"))
+                    ed.editEditorPrimary.setText(existing.text("title"))
                 }
             }
         }
         applyTypeVisibility()
+
+        val originalPrimary = ed.editEditorPrimary.text?.toString()?.trim().orEmpty()
+        val originalLinkedEmail = ed.editEditorLinkedEmail.text?.toString()?.trim().orEmpty()
 
         val sheetTitle = if (existing == null) getString(R.string.sheet_new_record) else getString(R.string.sheet_edit_record)
         presentSheet(
@@ -1199,10 +1356,17 @@ class MainActivity : FragmentActivity() {
                 return@presentSheet
             }
 
+            // An omitted field stays as it is in the vault and an empty one is cleared.
+            fun JSONObject.putLinkedEmailIfChanged() {
+                val linked = ed.editEditorLinkedEmail.text?.toString()?.trim().orEmpty()
+                if (linked != originalLinkedEmail) put("linked_email", linked)
+            }
             val payload = JSONObject().apply {
-                existing?.optString("id")?.takeIf { it.isNotBlank() }?.let { put("record_id", it) }
+                existing?.text("id")?.takeIf { it.isNotBlank() }?.let { put("record_id", it) }
                 put("record_type", selectedType)
-                put("title", primary)
+                // Keep a title that was set separately, for example by the PC client.
+                val customTitle = existing != null && existing.text("title") != originalPrimary
+                if (!customTitle || selectedType == "note") put("title", primary)
                 put("notes", ed.editEditorNotes.text?.toString() ?: "")
 
                 when (selectedType) {
@@ -1216,29 +1380,29 @@ class MainActivity : FragmentActivity() {
                     "esim" -> {
                         put("carrier_name", primary)
                         put("phone_number_e164", ed.editEditorSecondary.text?.toString()?.trim() ?: "")
-                        ed.editEditorDomain.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("iccid", it) }
-                        ed.editEditorLinkedEmail.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("linked_email", it) }
-                        ed.editEditorExpiryDate.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("expiry_local_date", it) }
+                        put("iccid", ed.editEditorDomain.text?.toString()?.trim() ?: "")
+                        putLinkedEmailIfChanged()
+                        put("expiry_local_date", ed.editEditorExpiryDate.text?.toString()?.trim() ?: "")
                     }
                     "vpn_proxy" -> {
                         put("provider_name", primary)
-                        ed.editEditorSecondary.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("protocol", it) }
-                        ed.editEditorDomain.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("endpoint_host", it) }
-                        ed.editEditorLinkedEmail.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("linked_email", it) }
+                        put("protocol", ed.editEditorSecondary.text?.toString()?.trim() ?: "")
+                        put("endpoint_host", ed.editEditorDomain.text?.toString()?.trim() ?: "")
+                        putLinkedEmailIfChanged()
                         val exp = ed.editEditorExpiryDate.text?.toString()?.trim() ?: ""
                         if (exp.isNotEmpty()) put("expiry_local_date", exp)
                         selectedMonths?.let { put("plan_duration_months", it) }
-                        if (exp.isEmpty() && selectedMonths == null) put("plan_duration_months", 1)
+                        if (exp.isEmpty() && selectedMonths == null && existing == null) put("plan_duration_months", 1)
                         val cfg = ed.editEditorSecret.text?.toString()
                         if (!cfg.isNullOrEmpty()) put("config_secret", cfg)
                     }
                     "subscription" -> {
                         put("provider_name", primary)
-                        ed.editEditorLinkedEmail.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { put("linked_email", it) }
+                        putLinkedEmailIfChanged()
                         val exp = ed.editEditorExpiryDate.text?.toString()?.trim() ?: ""
                         if (exp.isNotEmpty()) put("expiry_local_date", exp)
                         selectedMonths?.let { put("plan_duration_months", it) }
-                        if (exp.isEmpty() && selectedMonths == null) put("plan_duration_months", 1)
+                        if (exp.isEmpty() && selectedMonths == null && existing == null) put("plan_duration_months", 1)
                     }
                 }
             }
@@ -1249,6 +1413,7 @@ class MainActivity : FragmentActivity() {
                 if (selectedType in listOf("esim", "vpn_proxy", "subscription")) {
                     requestNotificationPermissionContextually()
                     ExpiryScheduler.ensurePeriodicSweep(this)
+                    ExpiryScheduler.enqueueImmediateSweep(this)
                 }
                 dismissSheet()
                 refreshAllUnlockedTabs()
@@ -1257,5 +1422,15 @@ class MainActivity : FragmentActivity() {
                 ed.txtEditorError.text = res.errorMessage ?: getString(R.string.err_editor_save_failed)
             }
         }
+    }
+
+    companion object {
+        /** Same rule as MIN_PASSPHRASE_CHARS in akun-ffi. Existing shorter passphrases still open. */
+        const val MIN_PASSPHRASE_CHARS = 10
+        private const val MAX_BACKUP_BYTES = 64 * 1024 * 1024
+        private const val STATE_ACTIVE_TAB = "active_tab"
+        private const val STATE_RESTORE_URI = "restore_uri"
+        private const val SECRET_MASK = "••••••••••••"
+        private val TAB_TAGS = listOf("vault", "expiring", "bridge", "settings")
     }
 }

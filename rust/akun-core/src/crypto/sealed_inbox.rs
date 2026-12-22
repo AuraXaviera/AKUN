@@ -6,7 +6,7 @@ use hkdf::Hkdf;
 use rand_core::OsRng;
 use sha2::Sha256;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
 use zeroize::Zeroizing;
@@ -32,6 +32,8 @@ pub struct OpenedSealedFrame {
 #[derive(Debug, Clone)]
 pub struct SealedInboxScan {
     pub frames: Vec<OpenedSealedFrame>,
+    /// Complete frames that could not be authenticated or parsed. They never block the others.
+    pub unreadable_frames: usize,
     pub partial_trailing_frame_discarded: bool,
 }
 
@@ -125,11 +127,18 @@ pub fn seal_frame(
 }
 
 pub fn count_sealed_frames(inbox_path: &Path) -> AkunResult<(usize, u64)> {
+    let (count, _, total_bytes) = scan_frame_bounds(inbox_path)?;
+    Ok((count, total_bytes))
+}
+
+/// Returns `(complete frames, offset after the last complete frame, file length)`.
+fn scan_frame_bounds(inbox_path: &Path) -> AkunResult<(usize, u64, u64)> {
     if !inbox_path.exists() {
-        return Ok((0, 0));
+        return Ok((0, 0, 0));
     }
     let bytes = fs::read(inbox_path)?;
     let total_bytes = bytes.len() as u64;
+    let mut valid_end = 0usize;
     let mut pos = 0usize;
     let mut count = 0usize;
     while pos < bytes.len() {
@@ -150,9 +159,10 @@ pub fn count_sealed_frames(inbox_path: &Path) -> AkunResult<(usize, u64)> {
             break;
         }
         pos += frame_len;
+        valid_end = pos;
         count += 1;
     }
-    Ok((count, total_bytes))
+    Ok((count, valid_end as u64, total_bytes))
 }
 
 pub fn append_sealed_frame(inbox_path: &Path, frame_record: &[u8]) -> AkunResult<usize> {
@@ -167,7 +177,8 @@ pub fn append_sealed_frame(inbox_path: &Path, frame_record: &[u8]) -> AkunResult
         fs::create_dir_all(parent)?;
     }
 
-    let (existing_count, existing_bytes) = count_sealed_frames(inbox_path)?;
+    let (existing_count, valid_end, total_bytes) = scan_frame_bounds(inbox_path)?;
+    let existing_bytes = valid_end;
     if existing_count >= MAX_SEALED_INBOX_FRAMES
         || existing_bytes + (frame_record.len() as u64) > MAX_SEALED_INBOX_TOTAL_BYTES
     {
@@ -178,8 +189,15 @@ pub fn append_sealed_frame(inbox_path: &Path, frame_record: &[u8]) -> AkunResult
 
     let mut file = OpenOptions::new()
         .create(true)
-        .append(true)
+        .truncate(false)
+        .write(true)
         .open(inbox_path)?;
+    // An interrupted append leaves a partial tail that was never acknowledged. Remove it, or it
+    // would swallow the start of this frame.
+    if total_bytes > valid_end {
+        file.set_len(valid_end)?;
+    }
+    file.seek(SeekFrom::Start(valid_end))?;
     file.write_all(frame_record)?;
     file.sync_all()?;
 
@@ -194,6 +212,7 @@ pub fn read_and_open_sealed_inbox(
     if !inbox_path.exists() {
         return Ok(SealedInboxScan {
             frames: Vec::new(),
+            unreadable_frames: 0,
             partial_trailing_frame_discarded: false,
         });
     }
@@ -201,12 +220,14 @@ pub fn read_and_open_sealed_inbox(
     if bytes.is_empty() {
         return Ok(SealedInboxScan {
             frames: Vec::new(),
+            unreadable_frames: 0,
             partial_trailing_frame_discarded: false,
         });
     }
 
     let static_secret = StaticSecret::from(*sealed_priv_bytes);
     let mut frames = Vec::new();
+    let mut unreadable_frames = 0usize;
     let mut partial_trailing_frame_discarded = false;
     let mut pos = 0usize;
 
@@ -223,16 +244,14 @@ pub fn read_and_open_sealed_inbox(
         ]) as usize;
         pos += 4;
 
-        if frame_len > MAX_SEALED_FRAME_BYTES || frame_len < MIN_SEALED_FRAME_LEN {
-            // If there are bytes left only for a partial tail, treat only truncated tail as partial;
-            // invalid length with full data remaining is corruption.
+        if !(MIN_SEALED_FRAME_LEN..=MAX_SEALED_FRAME_BYTES).contains(&frame_len) {
+            // The length prefix is garbage, so nothing after it can be framed.
             if pos + frame_len > bytes.len() {
                 partial_trailing_frame_discarded = true;
-                break;
+            } else {
+                unreadable_frames += 1;
             }
-            return Err(AkunError::HeaderCorruptOrTampered(
-                "Corrupt frame length inside sealed_inbox.akun.".into(),
-            ));
+            break;
         }
 
         if pos + frame_len > bytes.len() {
@@ -243,12 +262,15 @@ pub fn read_and_open_sealed_inbox(
         let frame = &bytes[pos..pos + frame_len];
         pos += frame_len;
 
-        let opened = open_single_frame(frame, &static_secret, sealed_pub)?;
-        frames.push(opened);
+        match open_single_frame(frame, &static_secret, sealed_pub) {
+            Ok(opened) => frames.push(opened),
+            Err(_) => unreadable_frames += 1,
+        }
     }
 
     Ok(SealedInboxScan {
         frames,
+        unreadable_frames,
         partial_trailing_frame_discarded,
     })
 }

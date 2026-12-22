@@ -11,6 +11,7 @@ pub const DEFAULT_ARGON2_P: u32 = 2;
 pub const MIN_ARGON2_M_KIB: u32 = 65_536;
 pub const MAX_ARGON2_M_KIB: u32 = 262_144;
 pub const MIN_ARGON2_T: u32 = 3;
+pub const MAX_ARGON2_T: u32 = 16;
 pub const MIN_ARGON2_P: u32 = 1;
 pub const MAX_ARGON2_P: u32 = 16;
 
@@ -36,6 +37,7 @@ impl KdfParams {
         if self.m_kib < MIN_ARGON2_M_KIB
             || self.m_kib > MAX_ARGON2_M_KIB
             || self.t_cost < MIN_ARGON2_T
+            || self.t_cost > MAX_ARGON2_T
             || self.p_cost < MIN_ARGON2_P
             || self.p_cost > MAX_ARGON2_P
         {

@@ -87,6 +87,9 @@ class SecretBuffer private constructor(
             }
         }
 
+        /** Number of characters in UTF-8 [bytes], counted without creating a String. */
+        fun charCount(bytes: ByteArray): Int = bytes.count { (it.toInt() and 0xC0) != 0x80 }
+
         /**
          * Reads an EditText Editable char-by-char into a UTF-8 ByteArray without calling `.toString()`,
          * then immediately clears the Editable. Caller MUST zero the returned ByteArray in `finally`.

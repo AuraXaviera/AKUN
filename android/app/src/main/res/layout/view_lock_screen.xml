@@ -102,6 +102,7 @@
 
                 <EditText
                     android:id="@+id/editPassphrase"
+                    android:saveEnabled="false"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
@@ -146,6 +147,7 @@
 
                 <EditText
                     android:id="@+id/editConfirmPassphrase"
+                    android:saveEnabled="false"
                     style="@style/Akun.Input"
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/input_height"
@@ -209,6 +211,16 @@
                     android:textSize="16sp" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- First run only: restore an exported vault -->
+        <Button
+            android:id="@+id/btnRestoreBackup"
+            style="@style/Akun.Button.TextAction"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target_min"
+            android:layout_marginTop="@dimen/space_sm"
+            android:text="@string/action_restore_backup"
+            android:visibility="gone" />
 
         <!-- Quiet footer -->
         <TextView

@@ -63,7 +63,8 @@ object NotificationPrivacy {
     fun buildPrivacyRedactedExpiryNotification(
         context: Context,
         itemCount: Int,
-        urgent: Boolean
+        urgent: Boolean,
+        lockscreenPrivate: Boolean = true
     ): Notification {
         ensureChannels(context)
         val channelId = if (urgent) CHANNEL_URGENT else CHANNEL_UPCOMING
@@ -88,7 +89,7 @@ object NotificationPrivacy {
         val publicVersion = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_tab_expiring)
             .setContentTitle(title)
-            .setContentText(body)
+            .setContentText(context.getString(R.string.notif_reminder_hidden))
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
@@ -101,17 +102,28 @@ object NotificationPrivacy {
             .setPriority(
                 if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT
             )
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(
+                if (lockscreenPrivate) {
+                    NotificationCompat.VISIBILITY_PRIVATE
+                } else {
+                    NotificationCompat.VISIBILITY_PUBLIC
+                }
+            )
             .setPublicVersion(publicVersion)
             .build()
     }
 
-    fun postExpiryAlert(context: Context, itemCount: Int, urgent: Boolean) {
+    fun postExpiryAlert(
+        context: Context,
+        itemCount: Int,
+        urgent: Boolean,
+        lockscreenPrivate: Boolean
+    ) {
         if (itemCount <= 0 || !hasNotificationPermission(context)) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         nm.notify(
             NOTIF_ID_EXPIRY_GROUP,
-            buildPrivacyRedactedExpiryNotification(context, itemCount, urgent)
+            buildPrivacyRedactedExpiryNotification(context, itemCount, urgent, lockscreenPrivate)
         )
     }
 }

@@ -2,11 +2,14 @@ package id.pribadi.akun.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,23 +24,36 @@ class KeystoreBridgeManager(context: Context) {
     private val vaultDir: File = File(context.filesDir, "akun")
     private val peersFile: File = File(vaultDir, PEERS_FILE)
 
+    /**
+     * Returns "" when no PC is paired. Throws when the Keystore is only temporarily unavailable:
+     * treating that as "no peers" would let the next write erase every pairing.
+     */
     @Synchronized
     fun readDecryptedPeersJson(): String {
-        if (!peersFile.exists() || peersFile.length() <= 12L) {
+        if (!peersFile.exists()) return ""
+        val raw = peersFile.readBytes()
+        val key = existingKey()
+        if (raw.size <= 12 || key == null) {
+            setAsideUnreadableFile()
             return ""
         }
         return try {
-            val raw = peersFile.readBytes()
-            val iv = raw.copyOfRange(0, 12)
-            val ct = raw.copyOfRange(12, raw.size)
             val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-                init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, raw, 0, 12))
             }
-            val plain = cipher.doFinal(ct)
-            String(plain, StandardCharsets.UTF_8)
-        } catch (_: Exception) {
+            String(cipher.doFinal(raw, 12, raw.size - 12), StandardCharsets.UTF_8)
+        } catch (_: AEADBadTagException) {
+            setAsideUnreadableFile()
+            ""
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            setAsideUnreadableFile()
             ""
         }
+    }
+
+    /** This file can never be decrypted again, so keep it out of the way and allow new pairings. */
+    private fun setAsideUnreadableFile() {
+        peersFile.renameTo(File(vaultDir, "$PEERS_FILE.unreadable"))
     }
 
     @Synchronized
@@ -55,8 +71,7 @@ class KeystoreBridgeManager(context: Context) {
             fos.write(ct)
             fos.fd.sync()
         }
-        if (peersFile.exists()) peersFile.delete()
-        tmp.renameTo(peersFile)
+        if (!tmp.renameTo(peersFile)) throw IOException("Could not replace $PEERS_FILE")
     }
 
     @Synchronized
@@ -71,11 +86,13 @@ class KeystoreBridgeManager(context: Context) {
         }
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun existingKey(): SecretKey? {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        if (ks.containsAlias(KEY_ALIAS)) {
-            (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        }
+        return ks.getKey(KEY_ALIAS, null) as? SecretKey
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        existingKey()?.let { return it }
         val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
             KEY_ALIAS,

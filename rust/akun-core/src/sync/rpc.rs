@@ -3,7 +3,9 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::path::Path;
+use zeroize::Zeroizing;
 
+use crate::crypto::bridge_channel::{open_body, seal_body, Direction, Exchange};
 use crate::crypto::hmac_auth::{sha256_hex, verify_bridge_signature};
 use crate::crypto::kdf::generate_random_bytes;
 use crate::crypto::sealed_inbox::{append_sealed_frame, count_sealed_frames, seal_frame};
@@ -11,7 +13,7 @@ use crate::error::{AkunError, AkunResult};
 use crate::model::{
     BridgePeer, BridgePeerAction, BridgePeersStore, BridgeRequestContext, QueryFilter,
 };
-use crate::sync::dedup::apply_sync_operation;
+use crate::sync::dedup::{apply_sync_operation, validate_write};
 use crate::vault::schema::{run_bounded_pruning, SCHEMA_VERSION};
 use crate::vault::session::{
     new_uuid_v7, read_vault_header_only, sealed_inbox_path, VaultSession,
@@ -23,6 +25,7 @@ pub const NONCE_FLOOR_SKEW_GRACE_SEC: i64 = 30;
 pub const MAX_REQ_PER_SEC: usize = 20;
 pub const MAX_CONSECUTIVE_AUTH_FAILURES: u32 = 5;
 pub const AUTH_LOCKOUT_MS: i64 = 60_000;
+pub const MAX_BRIDGE_LIST_LIMIT: i64 = 100;
 
 #[derive(Debug, Default)]
 pub struct ReplayNonceCache {
@@ -217,6 +220,8 @@ pub fn manage_bridge_peers(current_peers_json: &str, action_json: &str) -> AkunR
 pub struct BridgeRpcResponse {
     pub http_status: u16,
     pub jsonrpc_body: String,
+    /// True when records may have changed, so the app should reschedule reminders.
+    pub vault_changed: bool,
 }
 
 pub fn handle_bridge_rpc(
@@ -227,49 +232,69 @@ pub fn handle_bridge_rpc(
     rpc_request_json: &str,
     ctx: &BridgeRequestContext,
 ) -> BridgeRpcResponse {
-    let parsed_rpc: Result<Value, _> = serde_json::from_str(rpc_request_json);
-    let rpc_id = parsed_rpc
-        .as_ref()
-        .ok()
-        .and_then(|v| v.get("id").cloned())
-        .unwrap_or(Value::Null);
-
     // 1. Rate limit & lockout check
     if let Err(e) = rate_limiter.check_rate_limit(ctx.now_utc_ms) {
-        return rpc_error_response(&rpc_id, e);
+        return rpc_error_response(&Value::Null, e);
     }
 
     // 2. Authenticate HMAC-SHA256 + timestamp + revocation + replay nonce
-    if let Err(e) = authenticate_bridge_request(rpc_request_json, ctx, nonce_cache, rate_limiter) {
-        return rpc_error_response(&rpc_id, e);
-    }
-
-    let rpc_val = match parsed_rpc {
-        Ok(v) => v,
-        Err(_) => {
-            return rpc_error_response(
-                &Value::Null,
-                AkunError::InvalidRpcRequest("Malformed JSON-RPC 2.0 request body.".into()),
-            )
-        }
+    let secret = match authenticate_bridge_request(rpc_request_json, ctx, nonce_cache, rate_limiter)
+    {
+        Ok(s) => s,
+        Err(e) => return rpc_error_response(&Value::Null, e),
     };
 
-    let method = match rpc_val.get("method").and_then(|v| v.as_str()) {
-        Some(m) => m,
-        None => {
-            return rpc_error_response(
-                &rpc_id,
-                AkunError::InvalidRpcRequest("JSON-RPC request missing 'method'.".into()),
-            )
+    // 3. Decrypt. From here on the caller is known, so every answer is encrypted as well.
+    let exchange = Exchange {
+        client_id: &ctx.client_id,
+        timestamp_utc: ctx.timestamp_utc,
+        nonce: &ctx.nonce,
+    };
+    let envelope: Value = serde_json::from_str(rpc_request_json).unwrap_or(Value::Null);
+    let plaintext = match open_body(&secret, Direction::Request, exchange, &envelope) {
+        Ok(p) => p,
+        Err(e) => return rpc_error_response(&Value::Null, e),
+    };
+    let mut resp = handle_plaintext_rpc(vault_dir, session_opt, &plaintext, ctx);
+    match seal_body(&secret, Direction::Response, exchange, &resp.jsonrpc_body) {
+        Ok(sealed) => {
+            resp.jsonrpc_body = sealed;
+            resp
         }
+        Err(e) => rpc_error_response(&Value::Null, e),
+    }
+}
+
+fn handle_plaintext_rpc(
+    vault_dir: &Path,
+    session_opt: &mut Option<VaultSession>,
+    rpc_json: &str,
+    ctx: &BridgeRequestContext,
+) -> BridgeRpcResponse {
+    let Ok(rpc_val) = serde_json::from_str::<Value>(rpc_json) else {
+        return rpc_error_response(
+            &Value::Null,
+            AkunError::InvalidRpcRequest("Malformed JSON-RPC 2.0 request body.".into()),
+        );
+    };
+    let rpc_id = rpc_val.get("id").cloned().unwrap_or(Value::Null);
+    let Some(method) = rpc_val.get("method").and_then(|v| v.as_str()) else {
+        return rpc_error_response(
+            &rpc_id,
+            AkunError::InvalidRpcRequest("JSON-RPC request missing 'method'.".into()),
+        );
     };
     let params = rpc_val
         .get("params")
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    let result = dispatch_rpc_method(vault_dir, session_opt, method, &params, ctx);
-    match result {
+    let vault_changed = session_opt.is_some()
+        && matches!(
+            method,
+            "upsert_credential" | "link_esim" | "upsert_subscription" | "upsert_note" | "batch_sync"
+        );
+    match dispatch_rpc_method(vault_dir, session_opt, method, &params, ctx) {
         Ok(res_val) => BridgeRpcResponse {
             http_status: 200,
             jsonrpc_body: json!({
@@ -278,17 +303,19 @@ pub fn handle_bridge_rpc(
                 "result": res_val
             })
             .to_string(),
+            vault_changed,
         },
         Err(e) => rpc_error_response(&rpc_id, e),
     }
 }
 
+/// Returns the peer's shared secret once the request is proven to come from it.
 fn authenticate_bridge_request(
     rpc_request_json: &str,
     ctx: &BridgeRequestContext,
     nonce_cache: &mut ReplayNonceCache,
     rate_limiter: &mut RateLimiter,
-) -> AkunResult<()> {
+) -> AkunResult<Zeroizing<Vec<u8>>> {
     let store: BridgePeersStore = if ctx.decrypted_peers_json.trim().is_empty() {
         BridgePeersStore::default()
     } else {
@@ -332,7 +359,7 @@ fn authenticate_bridge_request(
         ));
     }
 
-    let secret_bytes = B64.decode(&peer.hmac_secret_b64).map_err(|_| {
+    let secret_bytes = B64.decode(&peer.hmac_secret_b64).map(Zeroizing::new).map_err(|_| {
         rate_limiter.record_auth_failure(ctx.now_utc_ms);
         AkunError::BridgeAuthFailed("Corrupt peer HMAC secret.".into())
     })?;
@@ -358,7 +385,7 @@ fn authenticate_bridge_request(
 
     nonce_cache.check_and_record(&ctx.client_id, &ctx.nonce, now_utc_sec)?;
     rate_limiter.record_auth_success();
-    Ok(())
+    Ok(secret_bytes)
 }
 
 fn dispatch_rpc_method(
@@ -401,14 +428,10 @@ fn dispatch_rpc_method(
                     "Vault is locked. Unlock AKUN on your phone to list records.".into(),
                 )
             })?;
-            let filter: QueryFilter = serde_json::from_value(params.clone()).unwrap_or(QueryFilter {
-                record_type: None,
-                query: None,
-                tag: None,
-                include_archived: false,
-                limit: 100,
-                offset: 0,
-            });
+            let mut filter: QueryFilter = serde_json::from_value(params.clone()).map_err(|_| {
+                AkunError::InvalidRpcRequest("Invalid list_records filter.".into())
+            })?;
+            filter.limit = filter.limit.clamp(1, MAX_BRIDGE_LIST_LIMIT);
             let items = sess.query_records(&filter)?;
             Ok(json!({ "records": items }))
         }
@@ -480,7 +503,7 @@ fn dispatch_rpc_method(
                         AkunError::InvalidRpcRequest("Write operation requires idempotency_key.".into())
                     })?;
                 let sealed_count =
-                    enqueue_sealed_operation(vault_dir, &ctx.client_id, idem, method, params, ctx.now_utc_ms)?;
+                    enqueue_sealed_operation(vault_dir, ctx, idem, method, params)?;
                 Ok(json!({
                     "status": "sealed_queued",
                     "vault_locked": true,
@@ -542,11 +565,12 @@ fn dispatch_rpc_method(
                         }
                     }
                 }
-                // Record batch_idempotency_key with result_record_id = NULL
+                // Replays are deduplicated by the key of each item. The batch key is kept for the
+                // record only, prefixed so it can never be mistaken for an item key.
                 let _ = sess.conn.execute(
                     "INSERT OR IGNORE INTO sync_idempotency_log (idempotency_key, client_id, applied_at_utc, result_record_id, result_status)
                      VALUES (?1, ?2, ?3, NULL, 'batch_committed')",
-                    rusqlite::params![batch_key, ctx.client_id, ctx.now_utc_ms],
+                    rusqlite::params![format!("batch:{}", batch_key), ctx.client_id, ctx.now_utc_ms],
                 );
                 sess.write_audit(
                     "sync_batch",
@@ -575,20 +599,18 @@ fn dispatch_rpc_method(
                         .filter(|s| !s.is_empty());
                     match item_key {
                         Some(idem) => {
-                            match enqueue_sealed_operation(
-                                vault_dir,
-                                &ctx.client_id,
-                                idem,
-                                op,
-                                &item_params,
-                                ctx.now_utc_ms,
-                            ) {
+                            match enqueue_sealed_operation(vault_dir, ctx, idem, op, &item_params) {
                                 Ok(count) => results.push(json!({
                                     "idempotency_key": idem,
                                     "status": "sealed_queued",
                                     "sealed_queue_count": count
                                 })),
-                                Err(e) => return Err(e),
+                                // Items queued before this one stay queued, so report per item.
+                                Err(e) => results.push(json!({
+                                    "idempotency_key": idem,
+                                    "status": "error",
+                                    "error": e.to_payload()
+                                })),
                             }
                         }
                         None => results.push(json!({
@@ -609,24 +631,22 @@ fn dispatch_rpc_method(
 
 fn enqueue_sealed_operation(
     vault_dir: &Path,
-    client_id: &str,
+    ctx: &BridgeRequestContext,
     idempotency_key: &str,
     op: &str,
     params: &Value,
-    now_utc_ms: i64,
 ) -> AkunResult<usize> {
-    if !matches!(
+    validate_write(
+        &ctx.client_id,
         op,
-        "upsert_credential" | "link_esim" | "upsert_subscription" | "upsert_note"
-    ) {
-        return Err(AkunError::InvalidRpcRequest(format!(
-            "Unsupported write op '{}' for sealed inbox.",
-            op
-        )));
-    }
+        params,
+        ctx.now_utc_ms,
+        &ctx.local_date_iso,
+        ctx.local_offset_minutes,
+    )?;
     let header = read_vault_header_only(vault_dir)?;
     let inner = json!({
-        "client_id": client_id,
+        "client_id": ctx.client_id,
         "idempotency_key": idempotency_key,
         "op": op,
         "params": params
@@ -634,9 +654,9 @@ fn enqueue_sealed_operation(
     .to_string();
     let frame = seal_frame(
         &header.sealed_pub,
-        client_id,
+        &ctx.client_id,
         idempotency_key,
-        now_utc_ms,
+        ctx.now_utc_ms,
         &inner,
     )?;
     append_sealed_frame(&sealed_inbox_path(vault_dir), &frame)
@@ -655,5 +675,6 @@ fn rpc_error_response(id: &Value, err: AkunError) -> BridgeRpcResponse {
             }
         })
         .to_string(),
+        vault_changed: false,
     }
 }

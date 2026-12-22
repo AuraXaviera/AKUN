@@ -70,7 +70,7 @@ flowchart TB
         KBM <-->|"Decrypt/Encrypt bridge_peers.bin"| F4
         KBM -->|"decrypted_peers_json"| FGS
         WORK -->|"Reads/Updates when locked"| F5
-        WORK -->|"nativeEvaluateLockedManifest when locked"| JNI
+        WORK -->|"nativeSweepReminders, locked or unlocked"| JNI
         WORK -->|"nativeReconcileManifest when unlocked"| JNI
         JNI --> CORE
         VLT <--> F1
@@ -208,7 +208,7 @@ Per `SPEC.md` § 1.1.1 & § 2.1.2:
 ### 4.1 Complete Native Entrypoint Specification (21 Logical Entrypoints / 22 Native Functions)
 
 **Single Rust-Side Concurrency Lock (`CORE_STATE: Mutex<CoreState>`):**  
-`akun-ffi` owns a single global `static CORE_STATE: Mutex<CoreState>` holding `Option<ActiveSession>` (active handle, `:memory:` SQLite connection, `DEK`, `sealed_priv`), `ReplayNonceCache` (1,024 entries), `RateLimiter` (20 req/s + 5-failure 60s backoff), and serialized `sealed_inbox.akun` file I/O. Routing all stateful session and bridge operations through `CORE_STATE` eliminates handle-vs-locked TOCTOU races between UI lifecycle calls (`nativeLock` / `nativeAutoLockIfExpired`) and concurrent `LocalRpcServer` threads (`nativeHandleBridgeRpc`), as well as concurrent append corruption on `sealed_inbox.akun`.
+`akun-ffi` owns a single global `static CORE_STATE: Mutex<CoreState>` holding `Option<ActiveSession>` (active handle, `:memory:` SQLite connection, `DEK`, `sealed_priv`), `ReplayNonceCache` (1,024 entries), `RateLimiter` (20 req/s + 5-failure 60s backoff), and serialized `sealed_inbox.akun` file I/O. Routing all stateful session and bridge operations through `CORE_STATE` eliminates handle-vs-locked TOCTOU races between UI lifecycle calls (`nativeLock`) and concurrent `LocalRpcServer` threads (`nativeHandleBridgeRpc`), as well as concurrent append corruption on `sealed_inbox.akun`.
 
 All native methods reside in Kotlin object `id.pribadi.akun.core.AkunNative` and map 1:1 to `#[no_mangle] pub extern "system" fn Java_id_pribadi_akun_core_AkunNative_<method>` in `akun-ffi`.
 
@@ -222,19 +222,19 @@ All native methods reside in Kotlin object `id.pribadi.akun.core.AkunNative` and
 | 6 | `nativeExportDekForBio(handle: Long): ByteArray` | Returns binary envelope `[0x00][32-byte DEK]` on success, or `[0x01][UTF-8 error JSON]` on failure, ONLY during active biometric enrollment | Kotlin wraps returned byte slice directly in `SecretBuffer` (never JVM `String` or JSON `dek_b64`), encrypts via `Cipher` (`CryptoObject`) into `bio_key_wrap.bin`, and zeroes immediately in `finally`. |
 | 7 | `nativeChangePassphrase(handle: Long, oldPassphraseBytes: ByteArray, newPassphraseBytes: ByteArray): ByteArray` | Verifies `oldPassphraseBytes` against `vault.akun`, derives new `KEK` with fresh 32-byte salt, re-wraps **same `DEK`**, generates fresh `payload_nonce`, atomically rewrites `vault.akun` | Preserves `bio_key_wrap.bin` validity; both passphrase arrays zeroed in `finally`. |
 | 8 | `nativeLock(handle: Long): ByteArray` | Under `CORE_STATE`, zeroizes `DEK` + `sealed_priv`, closes `:memory:` SQLite (freeing serialized buffer), clears active session | Idempotent on already-locked state. |
-| 9 | `nativeAutoLockIfExpired(handle: Long, nowUtcMs: Long): Boolean` | Checks `last_activity_utc` + timeout policy inside `CORE_STATE`; if expired, performs full `nativeLock` teardown and returns `true` | Called on `ProcessLifecycleOwner.ON_START` and periodic activity checks. |
+| 9 | `nativeImportVault(vaultDir: String, backupBytes: ByteArray, passphraseBytes: ByteArray, nowUtcMs: Long, localOffsetMinutes: Int): ByteArray` | Restores an exported `vault.akun` and unlocks it. The passphrase must open the backup before anything is written; an existing vault is never replaced (`VAULT_ALREADY_EXISTS`); the biometric flag is cleared | Auto-lock has no JNI call: Kotlin measures background time and calls `nativeLock`. |
 | 10 | `nativeQueryRecords(handle: Long, filterJson: String): ByteArray` | Queries filtered summaries (`{ type?, query?, tag?, include_archived?, limit?, offset? }`) with linked parent/child preview metadata | **Secrets omitted/masked** (`has_password: bool`, never `password_secret`). |
 | 11 | `nativeGetRecordDetail(handle: Long, recordId: String): ByteArray` | Fetches full record metadata, linked eSIM/VPN/Credential relationships, and masked field flags | Secrets masked by default (`password_secret: null`, `has_password: true`). |
 | 12 | `nativeRevealSecret(handle: Long, recordId: String, fieldName: String): ByteArray` | Fetches single secret (`fieldName` in `"password_secret" \| "totp_secret" \| "config_secret"`) returning binary envelope `[0x00][UTF-8 secret bytes]` or `[0x01][UTF-8 error JSON]` | Kotlin wraps returned bytes directly in `SecretBuffer : AutoCloseable` (never allocates JVM `String`); cleared on `close()`, lock, or screen exit. |
 | 13 | `nativeUpsertRecord(handle: Long, recordJson: String, nowUtcMs: Long, localOffsetMinutes: Int): ByteArray` | Inserts or updates Note, Credential, eSIM, VPN/Proxy, or Subscription inside SQLite transaction; updates `vault.akun` + `reminder_manifest.json` | Writes `audit_log` + enforces bounded pruning; zeroizes transient JSON buffer on drop. |
-| 14 | `nativeDeleteRecord(handle: Long, recordId: String, hardDelete: Boolean): ByteArray` | Soft-archives (`is_archived = 1` for Undo window) or hard-deletes (`DELETE` with `PRAGMA foreign_keys = ON` cascade/set-null) | Re-serializes `vault.akun` atomically + updates `reminder_manifest.json`. |
+| 14 | `nativeDeleteRecord(handle: Long, recordId: String, hardDelete: Boolean, nowUtcMs: Long, localOffsetMinutes: Int): ByteArray` | Soft-archives (`is_archived = 1` for Undo window) or hard-deletes (`DELETE` with `PRAGMA foreign_keys = ON` cascade/set-null) | Re-serializes `vault.akun` atomically + updates `reminder_manifest.json`. |
 | 15 | `nativeEvaluateExpiryQueue(handle: Long, localDateIso: String, localOffsetMinutes: Int, nowUtcMs: Long): ByteArray` | Evaluates all tracked eSIMs, VPN/Proxies, and Subscriptions against `localDateIso` & `localOffsetMinutes`, returning urgency-sorted queue (`days_remaining`, status) | Uses tabular numeric fields; emits refreshed `reminder_manifest.json`. |
 | 16 | `nativeAckExpiryReminder(handle: Long, recordId: String, actionJson: String, localDateIso: String, localOffsetMinutes: Int, nowUtcMs: Long): ByteArray` | Applies `snooze`, `dismiss`, or `renew` (with calendar clamping), updates `reminder_policies` + `audit_log`, persists `vault.akun` & manifest | Returns updated item state + next trigger UTC. |
 | 17 | `nativeReconcileManifest(handle: Long, manifestJson: String): ByteArray` | Merges locked-mode `reminder_manifest.json` alert history (`last_notified_tier_days`, `last_notified_local_date`) back into `reminder_policies` | Prevents duplicate notifications after unlock/reboot/timezone change. |
 | 18 | `nativeHandleBridgeRpc(vaultDir: String, rpcRequestJson: String, bridgeContextJson: String): ByteArray` | Inspects `CORE_STATE` under `Mutex` (zero handle TOCTOU); verifies HMAC-SHA256, 300s timestamp window, `ReplayNonceCache`, revocation in `decrypted_peers_json`, and `RateLimiter`; routes unlocked R/W (respecting `allow_secret_read_active`) or locked `sealed_inbox.akun` | `bridgeContextJson` passes `{ client_id, timestamp_utc, nonce, signature_hex, body_sha256_hex, decrypted_peers_json, allow_secret_read_active, allow_secret_read_ttl_sec, now_utc_ms, local_date_iso, local_offset_minutes }`. |
 | 19 | `nativeManageBridgePeers(currentPeersJson: String, actionJson: String): ByteArray` | Works locked or unlocked; executes `Pair`, `Revoke`, `List`, or `AdvanceNonceFloor { now_utc_sec }` (`floor = max(stored, now - 30)` for 30s clock-skew grace); returns `{ updated_peers_json, result }` | Pure transform over unwrapped peer JSON; Kotlin `KeystoreBridgeManager` re-encrypts `bridge_peers.bin` atomically under `akun_bridge_peers_key`. |
-| 20 | `nativeDrainConflicts(handle: Long): ByteArray` & `nativeResolveConflict(handle: Long, resolutionJson: String): ByteArray` | Lists pending `sync_conflicts` (`Local` vs `PC/AI Incoming` field diffs) and applies `keep_local`, `accept_incoming`, or `merge` | Updates `records`, `sync_conflicts.status`, `audit_log`, and commits `vault.akun`. |
-| 21 | `nativeEvaluateLockedManifest(manifestJson: String, localDateIso: String, localOffsetMinutes: Int, nowUtcMs: Long): ByteArray` | Stateless evaluation of `reminder_manifest.json` while vault is locked; returns `{ triggers_to_fire, updated_manifest_json, next_alarm_utc_ms }` | Keeps all expiry tier/snooze/dismiss logic strictly inside `akun-core` (zero duplicated math in Kotlin). |
+| 20 | `nativeDrainConflicts(handle: Long): ByteArray` & `nativeResolveConflict(handle: Long, resolutionJson: String, nowUtcMs: Long, localOffsetMinutes: Int): ByteArray` | Lists pending `sync_conflicts` (secrets masked) and `rejected` queued writes. Applies `keep_local`, `accept_incoming`, or `merge` to conflicts, and `discard_rejected` or `save_rejected_as_note` to rejected writes | Updates `records`, `sync_conflicts.status`, `rejected_sync_ops`, `audit_log`, and commits `vault.akun`. |
+| 21 | `nativeSweepReminders(vaultDir: String, localDateIso: String, localOffsetMinutes: Int, nowUtcMs: Long): ByteArray` | Reads, evaluates, and rewrites `reminder_manifest.json` under the `CORE_STATE` lock, and copies the "already notified" state into an open session; returns `{ triggers_to_fire, next_alarm_utc_ms, lockscreen_private }` | Works locked or unlocked. Keeps all expiry tier/snooze/dismiss logic inside `akun-core`. |
 
 *(Note: Entrypoints `#1`–`#21` map to 22 JNI `external fun` signatures because `#20` groups the paired conflict methods `nativeDrainConflicts` and `nativeResolveConflict`.)*
 
@@ -315,7 +315,7 @@ Every JSON-returning FFI method returns a UTF-8 JSON envelope (while `#6` `nativ
 
 | Metric | Hard Target | Stretch Target | Measurement Method |
 | :--- | :--- | :--- | :--- |
-| **Native library (`libakun_core.so`, `arm64-v8a`)** | **<= 1.8 MB** | ~1.2–1.5 MB | `ls -lh` / `llvm-size` on stripped release `.so` inside APK |
+| **Native library (`libakun_core.so`, `arm64-v8a`)** | **<= 2.0 MB** (was 1.8 MB before `panic = "unwind"`, section 6.3) | ~1.9 MB | `ls -lh` / `llvm-size` on stripped release `.so` inside APK |
 | **Release APK (`arm64-v8a` split)** | **<= 4.0 MB** | ~2.8–3.5 MB | Gradle `assembleRelease` + `apkanalyzer apk file-size` |
 | **PC `akun-mcp` binary (host release)** | **<= 3.5 MB** | ~2.0–2.8 MB | Stripped host release binary (`x86_64`/`aarch64`) |
 | **Cold start to Lock screen interactive** | **<= 250 ms** | ~140–190 ms | `adb shell am start -W` / Macrobenchmark `StartupTimingMetric` |
@@ -338,7 +338,7 @@ Every JSON-returning FFI method returns a UTF-8 JSON envelope (while `#6` `nativ
    - `opt-level = "z"` (optimize strictly for binary size)
    - `lto = "fat"` (cross-crate dead-code elimination across `akun-core`, `rusqlite`, `argon2`, `serde`)
    - `codegen-units = 1` (maximum optimization & inlining control)
-   - `panic = "abort"` (eliminates `.eh_frame` unwinding tables, ~15–20% `.so` reduction)
+   - `panic = "unwind"` (required: `akun-ffi` turns panics into `INTERNAL_PANIC_PREVENTED` with `catch_unwind`, which `"abort"` disables. After a panic the open session is dropped, so the vault locks instead of leaving the core unusable)
    - `strip = "symbols"` (strips symbol/debug tables from `libakun_core.so`)
    - All crates configured with `default-features = false`, enabling only minimal required features (e.g., `rusqlite = { default-features = false, features = ["bundled", "serialize"] }`, `serde = { default-features = false, features = ["derive", "std"] }`).
 2. **Android Gradle & R8 Plan (`android/app/build.gradle.kts`):**

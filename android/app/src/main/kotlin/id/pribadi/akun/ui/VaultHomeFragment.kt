@@ -13,6 +13,7 @@ import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import id.pribadi.akun.R
+import id.pribadi.akun.core.text
 import id.pribadi.akun.databinding.FragmentVaultHomeBinding
 import id.pribadi.akun.ui.components.AkunMotion
 import id.pribadi.akun.ui.components.GroupedListHelper
@@ -123,6 +124,7 @@ class VaultHomeFragment : Fragment() {
     }
 
     fun refreshData() {
+        if (_binding == null) return
         val act = activity as? MainActivity ?: return
         val repo = act.repo
         if (!repo.isUnlocked) return
@@ -176,7 +178,7 @@ class VaultHomeFragment : Fragment() {
             }
             act.updateTabBadges(urgentExpiryCount = urgentCount, pendingConflictCount = null)
             if (soonest != null) {
-                val name = soonest.optString("provider_name", soonest.optString("title", "Subscription"))
+                val name = soonest.text("provider_name").ifBlank { soonest.text("title") }
                 val d = soonest.optLong("days_remaining", 0L)
                 binding.badgeExpiringStrip.configure(
                     tone = if (d <= 1L) SquircleIconBadgeView.Tone.URGENT else SquircleIconBadgeView.Tone.WARN,
@@ -228,12 +230,12 @@ class VaultHomeFragment : Fragment() {
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val ctx = holder.itemView.context
             val obj = items[position]
-            val id = obj.optString("id")
-            val rtype = obj.optString("record_type")
-            val title = obj.optString("title")
-            val subtitle = obj.optString("subtitle")
-            val phone = obj.optString("phone_number_e164", "")
-            val expiryLocal = obj.optString("expiry_local_date", "")
+            val id = obj.text("id")
+            val rtype = obj.text("record_type")
+            val title = obj.text("title")
+            val subtitle = obj.text("subtitle")
+            val phone = obj.text("phone_number_e164")
+            val expiryLocal = obj.text("expiry_local_date")
 
             // Inset grouped row chrome & category squircle landmark
             GroupedListHelper.applyRowChrome(

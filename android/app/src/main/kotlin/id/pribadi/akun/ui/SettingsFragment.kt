@@ -14,15 +14,20 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import id.pribadi.akun.R
 import id.pribadi.akun.core.SecretBuffer
 import id.pribadi.akun.databinding.FragmentSettingsBinding
 import id.pribadi.akun.databinding.SheetChangePassphraseBinding
 import id.pribadi.akun.databinding.SheetSettingsPickerBinding
 import id.pribadi.akun.databinding.SheetWipeConfirmBinding
+import id.pribadi.akun.reminder.ExpiryScheduler
 import id.pribadi.akun.security.WindowSecurity
 import id.pribadi.akun.ui.components.AkunMotion
 import id.pribadi.akun.ui.components.VaulSheetController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Arrays
 
 class SettingsFragment : Fragment() {
@@ -82,7 +87,6 @@ class SettingsFragment : Fragment() {
                 selectedValue = prefs.autoLockTimeoutMs
             ) { chosen ->
                 prefs.autoLockTimeoutMs = chosen
-                act.repo.syncSettingsToCore()
                 refreshData()
             }
         }
@@ -99,10 +103,12 @@ class SettingsFragment : Fragment() {
                     onAuthenticated = { cipher ->
                         val dekRes = act.repo.exportDekForBio()
                         dekRes.onSuccess { buf ->
-                            buf.use {
-                                act.repo.bioManager.saveWrappedDek(cipher, it.bytes())
+                            val saved = buf.use {
+                                runCatching { act.repo.bioManager.saveWrappedDek(cipher, it.bytes()) }
                             }
-                            showStatus(getString(R.string.msg_bio_enabled))
+                            showStatus(
+                                getString(if (saved.isSuccess) R.string.msg_bio_enabled else R.string.msg_bio_failed)
+                            )
                             refreshData()
                         }.onFailure { err ->
                             showStatus(err.message ?: getString(R.string.msg_bio_failed))
@@ -151,6 +157,7 @@ class SettingsFragment : Fragment() {
             ) { chosen ->
                 prefs.leadDaysCsv = chosen
                 act.repo.syncSettingsToCore()
+                ExpiryScheduler.enqueueImmediateSweep(act)
                 refreshData()
             }
         }
@@ -195,6 +202,7 @@ class SettingsFragment : Fragment() {
     }
 
     fun refreshData() {
+        if (_binding == null) return
         val act = activity as? MainActivity ?: return
         val prefs = act.repo.prefs
         suppressCallbacks = true
@@ -344,7 +352,7 @@ class SettingsFragment : Fragment() {
                 sheet.txtChangePassError.text = getString(R.string.err_passphrase_empty)
                 return@presentSheet
             }
-            if (newB.size < 6) {
+            if (SecretBuffer.charCount(newB) < MainActivity.MIN_PASSPHRASE_CHARS) {
                 Arrays.fill(oldB, 0.toByte())
                 Arrays.fill(newB, 0.toByte())
                 AkunHaptics.reject(sheet.editNewPassphrase)
@@ -352,16 +360,22 @@ class SettingsFragment : Fragment() {
                 sheet.txtChangePassError.text = getString(R.string.err_passphrase_short)
                 return@presentSheet
             }
-            val env = act.repo.changePassphrase(oldB, newB)
-            if (env.ok) {
-                AkunHaptics.confirm(act.binding.btnSheetPrimary)
-                act.dismissSheet()
-                showStatus(getString(R.string.msg_passphrase_updated))
-            } else {
-                AkunHaptics.reject(act.binding.btnSheetPrimary)
-                AkunMotion.shakeReject(sheet.root)
-                sheet.txtChangePassError.text =
-                    env.errorMessage ?: getString(R.string.msg_passphrase_update_failed)
+            val save = act.binding.btnSheetPrimary
+            save.isEnabled = false
+            act.lifecycleScope.launch {
+                // Deriving both keys takes a moment, so keep it off the main thread.
+                val env = withContext(Dispatchers.IO) { act.repo.changePassphrase(oldB, newB) }
+                save.isEnabled = true
+                if (env.ok) {
+                    AkunHaptics.confirm(save)
+                    if (sheet.root.isAttachedToWindow) act.dismissSheet()
+                    showStatus(act.getString(R.string.msg_passphrase_updated))
+                } else {
+                    AkunHaptics.reject(save)
+                    AkunMotion.shakeReject(sheet.root)
+                    sheet.txtChangePassError.text =
+                        env.errorMessage ?: act.getString(R.string.msg_passphrase_update_failed)
+                }
             }
         }
     }

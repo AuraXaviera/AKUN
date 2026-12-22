@@ -4,10 +4,8 @@ import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import id.pribadi.akun.bridge.BridgeController
 import id.pribadi.akun.core.VaultRepository
 import id.pribadi.akun.reminder.NotificationPrivacy
-import id.pribadi.akun.security.ClipboardGuard
 
 class AkunApp : Application() {
 
@@ -21,10 +19,11 @@ class AkunApp : Application() {
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                if (repository.isUnlocked && repository.autoLockIfExpired()) {
-                    BridgeController.disableSecretRead()
-                }
-                ClipboardGuard.checkExpiredOnFocus(this@AkunApp)
+                repository.autoLock.onForeground()
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                repository.autoLock.onBackground()
             }
         })
     }

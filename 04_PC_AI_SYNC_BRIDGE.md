@@ -95,7 +95,7 @@ In accordance with `SPEC.md` § 1.1 (`01` <-> `04` boundary), **Kotlin owns the 
 
 ### 3.1 Protecting `localabstract:akun_bridge_v1` Against Rogue Local Apps
 
-Because Android's `localabstract:` namespace does not enforce Linux filesystem UID ACLs, any local app on the device could connect to `@akun_bridge_v1` while the bridge is active. AKUN mitigates this completely via mandatory cryptographic client authentication and anti-abuse controls inside `akun-core`:
+Because Android's `localabstract:` namespace does not enforce Linux filesystem UID ACLs, any local app on the device could connect to `@akun_bridge_v1` while the bridge is active. AKUN mitigates this with mandatory client authentication, encrypted bodies, and anti-abuse controls inside `akun-core`. Kotlin also closes any connection whose `peerCredentials.uid` is not root (`0`) or shell (`2000`), the only UIDs `adbd` uses:
 
 1. **External Keystore-Protected Peer Store (`bridge_peers.bin`):**
    - Encrypted on disk as `iv[12] || aes_gcm_ct[...]` using a non-user-auth-gated Android Keystore AES-256-GCM key (`akun_bridge_peers_key`).
@@ -137,6 +137,13 @@ Because Android's `localabstract:` namespace does not enforce Linux filesystem U
    - Token bucket (inside `CORE_STATE`): max **20 requests/second** across the bridge socket.
    - Failure backoff: **5 consecutive authentication failures** trigger a **60-second lockout/backoff** (`BRIDGE_RATE_LIMITED`, HTTP `429` / JSON-RPC `-32029`).
 
+5. **Encrypted Bodies (envelope v2):**
+   - Signatures alone protect the server, not the client: another app can claim the `akun_bridge_v1` name first and receive whatever the PC sends. Every request and authenticated response body is therefore `{"v":2,"n":"<nonce_b64>","ct":"<ciphertext_b64>"}`, sealed with `XChaCha20-Poly1305`.
+   - One key per direction is derived from `hmac_secret` with `HKDF-SHA256`. The AAD binds direction, `client_id`, timestamp, and request nonce, so a response cannot be replayed for another request.
+   - The phone refuses unencrypted requests. `akun-mcp` refuses unencrypted results (`BRIDGE_PEER_UNVERIFIED`); only errors sent before authentication may be plaintext.
+   - The app and `akun-mcp` must be updated together. Existing pairings keep working.
+6. **Pairing Secret on the PC:** `akun-mcp` stores `hmac_secret` with DPAPI (current user) on Windows and with file mode `0600` elsewhere. An older plaintext config is upgraded on first use.
+
 ### 3.2 Unlocked vs. Locked Authorization Matrix
 
 | Operation / Method | Vault **UNLOCKED** (`CORE_STATE` session active) | Vault **LOCKED** (`CORE_STATE` session is `None`) |
@@ -147,6 +154,13 @@ Because Android's `localabstract:` namespace does not enforce Linux filesystem U
 | `list_records`, `list_expiring` | Allowed (metadata only): `password_secret`, `totp_secret`, `config_secret` **always masked** | **DENIED (`LOCKED_READ_DENIED`)**: zero existing records, titles, emails, or vault counts readable |
 | `get_record(include_secrets = false)` | Allowed (metadata only, secrets masked) | **DENIED (`LOCKED_READ_DENIED`)** |
 | `get_record(include_secrets = true)` | **Gated:** Allowed **only** while user's temporary **`Allow Secret Read`** toggle is active (5-minute auto-expiry, resets on lock); else `SECRET_READ_DISABLED` | **DENIED (`LOCKED_READ_DENIED`)** |
+
+### 3.3 Writes That Cannot Be Applied
+
+- While locked, a write is first run against an empty in-memory vault. Invalid data is refused immediately and never queued.
+- At unlock each queued write runs in its own savepoint. One that still fails is rolled back and stored in `rejected_sync_ops`; the Bridge screen offers `Save as note` and `Discard`. Frames that fail authentication are skipped and logged.
+- The queue can never prevent unlocking. If storage fails during ingestion, the vault opens as saved on disk and the queue is kept for the next unlock (`warning: "sealed_inbox_deferred"`).
+- In a locked `batch_sync`, errors are reported per item, because earlier items are already queued.
 
 ---
 
@@ -169,7 +183,7 @@ Because Android's `localabstract:` namespace does not enforce Linux filesystem U
    - `email_or_username`: ASCII/Unicode lowercase (`trim().to_lowercase()`).
    - `domain_or_service` (for `cred|` keys):
      1. Strip `https://`/`http://`, path, query, and port; lowercase; strip leading `www.` and `accounts.` (e.g., `"https://accounts.google.com/signin"` -> `"google.com"`).
-     2. If `service_domain` is empty, derive it from the host segment of `email_or_username` when present (e.g., `"user@gmail.com"` -> `"gmail.com"`), else normalized `service_name`.
+     2. If `service_domain` is empty, use the normalized `service_name`. The email host is **not** used: one mailbox signs in to many services, and they would all collapse into one record. Exception: when the service is the mail provider itself (rule 3), the key is the mailbox account.
      3. **Google/Gmail Alias Normalization:** When `email_or_username` ends with `@gmail.com` and the normalized domain/service is one of `google`, `google.com`, `accounts.google.com`, or `gmail.com`, canonicalize `<norm_domain_or_service>` to `"gmail.com"` so `link_esim` stubs and `upsert_credential("gmail.com", ...)` always converge to `cred|gmail.com|<email>`.
    - `phone_number_e164`: strip spaces/hyphens/parentheses; require leading `+` and digits (`+62851...`).
 2. **Canonical Identity Keys (`canonical_key`):**
@@ -229,7 +243,8 @@ Incoming Operation (client_id, idempotency_key)
 4. Both operations resolve to `cred|gmail.com|user@gmail.com`, and because `local.password_secret IS NULL`, Step 4(b) triggers **Safe Non-Destructive Merge** (`"merged"`), populating `password_secret` without creating a second row or a spurious conflict.
 
 **Conflict Approval Sheet Resolution:**
-- Pending rows in `sync_conflicts` appear on the Android **Bridge & Conflicts** screen with side-by-side field diffs (`Local` vs `Incoming`), allowing the user to pick **`Keep Local`**, **`Accept Incoming`**, or **`Merge`** per field via `nativeResolveConflict`.
+- Pending rows in `sync_conflicts` appear on the Android **Bridge** screen with the names of the changed fields. The user picks **`Keep Local`** or **`Accept Incoming`**; `Merge` per field is available through `nativeResolveConflict`. Accepting applies every listed field and leaves all others untouched.
+- An explicit `record_id` of another record type is an error. Changing the identity behind a `record_id` (service, email, phone number, provider, start date) without a current `base_revision` is a conflict.
 
 ---
 
@@ -247,16 +262,20 @@ X-Akun-Timestamp: 1797638400
 X-Akun-Nonce: 9a4f1c2e8b0d3a7f5e1c9d4b2a8f6e01
 X-Akun-Signature: 4c8d...9f12
 
-{"jsonrpc":"2.0","id":"req-1","method":"vault_status","params":{}}
+{"v":2,"n":"<nonce_b64>","ct":"<sealed JSON-RPC request>"}
 ```
 
+The sealed plaintext is the JSON-RPC request, for example `{"jsonrpc":"2.0","id":"req-1","method":"vault_status","params":{}}`. Examples below show plaintext.
+
 ### 5.2 Complete MCP Tool Catalog (9 Tools)
+
+`idempotency_key` is required on the wire but optional for MCP callers: `akun-mcp` creates one per call. New notes get a key derived from their content, so a retry does not create a second note. Reuse a key only to retry the same call.
 
 | Tool / RPC Method | Parameters (JSON Schema Summary) | Returns / Behavior |
 | :--- | :--- | :--- |
 | `vault_status` | `{}` (empty object) | `{ locked, bridge_authenticated, schema_version, allow_secret_read_active, allow_secret_read_ttl_sec, sealed_queue_count, pending_conflicts }` (`pending_conflicts` is `null` when locked) |
 | `upsert_credential` | `{ idempotency_key: string!, service_name: string!, service_domain?: string, email_or_username: string!, password_secret?: string\|null, totp_secret?: string\|null, recovery_notes?: string, notes?: string, tags?: string[], base_revision?: int, record_id?: string }` | `{ status: "created"\|"unchanged"\|"updated"\|"merged"\|"conflict_queued"\|"sealed_queued", record_id?, conflict_id?, revision? }` |
-| `link_esim` | `{ idempotency_key: string!, phone_number_e164: string!, carrier_name: string!, linked_email?: string, iccid?: string, eid?: string, plan_name?: string, activated_at_utc?: int64, expires_at_utc?: int64, grace_days?: int, notes?: string, base_revision?: int }` | Resolves or auto-stubs `linked_email` credential (`password_secret = NULL`), upserts `esim_records` linked to `linked_account_id`; returns `{ status, esim_record_id, linked_account_id, stub_created }` |
+| `link_esim` | `{ idempotency_key: string!, phone_number_e164: string!, carrier_name: string!, linked_email?: string, iccid?: string, eid?: string, plan_name?: string, activated_at_utc?: int64, expires_at_utc?: int64, grace_days?: int, notes?: string, record_id?: string, base_revision?: int }` | Resolves or auto-stubs `linked_email` credential (`password_secret = NULL`), upserts `esim_records` linked to `linked_account_id`; returns `{ status, esim_record_id, linked_account_id, stub_created }` |
 | `upsert_subscription` | `{ idempotency_key: string!, kind: "vpn_proxy"\|"subscription"!, provider_name: string!, linked_email?: string, protocol?: string, endpoint_host?: string, started_at_utc: int64!, expires_at_utc?: int64, duration_days?: int, duration_months?: int, auto_renew?: bool, config_secret?: string, lead_days?: int[], notes?: string, record_id?: string, base_revision?: int }` | Computes `expires_at_utc` via calendar clamping if duration provided; resolves/stubs `linked_email`; updates `reminder_policies` + `reminder_manifest.json` |
 | `upsert_note` | `{ idempotency_key: string!, record_id?: string, title: string!, body: string!, tags?: string[], match_by_title?: bool, base_revision?: int }` | Creates or updates free-form encrypted note (`canonical_key = NULL` unless `match_by_title: true`) |
 | `list_records` | `{ record_type?: "note"\|"credential"\|"esim"\|"vpn_proxy"\|"subscription", query?: string, tag?: string, limit?: int (<=100), offset?: int }` | Unlocked only (`LOCKED_READ_DENIED` when locked). Returns masked summaries (`has_password: bool`, secrets **never** included) |
@@ -373,3 +392,9 @@ X-Akun-Signature: 4c8d...9f12
   }
 }
 ```
+
+### 5.4 CSV Import (`akun-mcp sync-csv`)
+
+- Columns are found by header name (Chrome, Edge, Firefox, Safari, Bitwarden). A file without a recognised header is refused, because guessing could file a password under a visible field.
+- Quoted commas, quotes, and line breaks are supported, and passwords are not trimmed. Rows without a username or password are reported with their line number and skipped.
+- The exit code is nonzero if any item failed.

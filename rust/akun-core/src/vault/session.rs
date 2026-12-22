@@ -10,21 +10,25 @@ use zeroize::Zeroizing;
 
 use crate::crypto::kdf::{generate_random_bytes, KdfParams};
 use crate::crypto::sealed_inbox::{
-    count_sealed_frames, generate_x25519_keypair, read_and_open_sealed_inbox,
+    count_sealed_frames, generate_x25519_keypair, read_and_open_sealed_inbox, OpenedSealedFrame,
 };
 use crate::crypto::vault_format::{
     atomic_write_file, decrypt_vault_file_bytes, encrypt_vault_file_bytes,
     unwrap_dek_with_passphrase, wrap_dek_with_passphrase, VaultHeader, HEADER_LEN,
+    VAULT_VERSION,
 };
 use crate::error::{AkunError, AkunResult};
 use crate::expiry::calendar::{
     add_days, add_months_clamped, days_remaining, format_iso_date, local_date_to_utc_ms,
-    parse_iso_date, utc_ms_to_local_date,
+    parse_iso_date, utc_ms_to_local_date, validate_utc_ms, MAX_DURATION_DAYS, MAX_DURATION_MONTHS,
 };
-use crate::expiry::policy::{classify_expiry_state, compute_next_trigger_utc, DEFAULT_LEAD_DAYS};
+use crate::expiry::policy::{
+    classify_expiry_state, compute_next_trigger_utc, evaluate_locked_manifest, DEFAULT_LEAD_DAYS,
+};
 use crate::model::{
     ConflictResolutionRequest, CredentialDetail, EsimDetail, ExpiryAckAction, ExpiryQueueItem,
-    InitEnvResult, LinkedAccountPreview, LinkedServicePreview, QueryFilter, RecordDetail,
+    InitEnvResult, LinkedAccountPreview, LinkedServicePreview, LockedManifestEvalResult,
+    QueryFilter, RecordDetail, RejectedSyncOpView,
     RecordSummary, RecordType, ReminderManifest, ReminderManifestItem, ReminderPolicyView,
     SourceOrigin, SubscriptionDetail, SyncConflictView, UpsertRecordRequest, VpnProxyDetail,
 };
@@ -56,7 +60,6 @@ pub struct VaultSession {
     sealed_priv: Zeroizing<[u8; 32]>,
     pub header: VaultHeader,
     pub last_activity_utc_ms: i64,
-    pub auto_lock_timeout_ms: Option<i64>,
     pub manifest_generation: u64,
     pub global_lead_days: Vec<i32>,
     pub overdue_alert_enabled: bool,
@@ -118,6 +121,28 @@ pub fn init_env(vault_dir: &Path) -> AkunResult<InitEnvResult> {
 
 pub fn vault_exists(vault_dir: &Path) -> bool {
     vault_path(vault_dir).exists()
+}
+
+fn open_vault_db(db_bytes: &[u8]) -> AkunResult<Connection> {
+    let mut conn = Connection::open_in_memory()?;
+    let raw_ptr = unsafe { ffi::sqlite3_malloc64(db_bytes.len() as u64) as *mut u8 };
+    let Some(non_null) = NonNull::new(raw_ptr) else {
+        return Err(AkunError::StorageIoError(
+            "SQLite memory allocation failed during deserialize.".into(),
+        ));
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(db_bytes.as_ptr(), non_null.as_ptr(), db_bytes.len());
+    }
+    let owned = unsafe { OwnedData::from_raw_nonnull(non_null, db_bytes.len()) };
+    conn.deserialize(DatabaseName::Main, owned, false)
+        .map_err(|_| {
+            AkunError::HeaderCorruptOrTampered("Failed to deserialize SQLite vault.".into())
+        })?;
+    // Adds tables introduced after this vault was created; existing tables are left alone.
+    init_schema(&conn)?;
+    enforce_foreign_keys(&conn)?;
+    Ok(conn)
 }
 
 pub fn new_uuid_v7() -> String {
@@ -188,7 +213,6 @@ impl VaultSession {
             sealed_priv,
             header,
             last_activity_utc_ms: now_utc_ms,
-            auto_lock_timeout_ms: Some(120_000), // 2m default
             manifest_generation: 1,
             global_lead_days: DEFAULT_LEAD_DAYS.to_vec(),
             overdue_alert_enabled: false,
@@ -236,6 +260,42 @@ impl VaultSession {
         Self::unlock_from_bytes(vault_dir, &file_bytes, dek, now_utc_ms, local_offset_minutes)
     }
 
+    /// Restores an exported `vault.akun`. The passphrase must open the backup before anything is
+    /// written, and an existing vault is never replaced.
+    pub fn import_backup(
+        vault_dir: &Path,
+        backup_bytes: &[u8],
+        passphrase: &[u8],
+        now_utc_ms: i64,
+        local_offset_minutes: i32,
+    ) -> AkunResult<(Self, UnlockSummary)> {
+        fs::create_dir_all(vault_dir)?;
+        if vault_exists(vault_dir) {
+            return Err(AkunError::VaultAlreadyExists(
+                "A vault already exists on this device. Wipe it before restoring a backup.".into(),
+            ));
+        }
+        let header = VaultHeader::from_bytes(backup_bytes)?;
+        let dek = unwrap_dek_with_passphrase(&header, passphrase)?;
+        let (_, db_bytes) = decrypt_vault_file_bytes(backup_bytes, &dek)?;
+        open_vault_db(&db_bytes)?;
+
+        atomic_write_file(&vault_path(vault_dir), backup_bytes)?;
+        let (mut session, mut summary) = Self::unlock_from_bytes(
+            vault_dir,
+            backup_bytes,
+            dek,
+            now_utc_ms,
+            local_offset_minutes,
+        )?;
+        // Biometric keys live in the Keystore of the device that made the backup.
+        if session.header.biometric_expected() {
+            session.set_biometric_flag(false)?;
+            summary.biometric_flag_set = false;
+        }
+        Ok((session, summary))
+    }
+
     fn unlock_from_bytes(
         vault_dir: &Path,
         file_bytes: &[u8],
@@ -244,24 +304,7 @@ impl VaultSession {
         local_offset_minutes: i32,
     ) -> AkunResult<(Self, UnlockSummary)> {
         let (header, db_bytes) = decrypt_vault_file_bytes(file_bytes, &dek)?;
-        let mut conn = Connection::open_in_memory()?;
-        {
-            let raw_ptr = unsafe { ffi::sqlite3_malloc64(db_bytes.len() as u64) as *mut u8 };
-            let Some(non_null) = NonNull::new(raw_ptr) else {
-                return Err(AkunError::StorageIoError(
-                    "SQLite memory allocation failed during deserialize.".into(),
-                ));
-            };
-            unsafe {
-                std::ptr::copy_nonoverlapping(db_bytes.as_ptr(), non_null.as_ptr(), db_bytes.len());
-            }
-            let owned = unsafe { OwnedData::from_raw_nonnull(non_null, db_bytes.len()) };
-            conn.deserialize(DatabaseName::Main, owned, false)
-                .map_err(|_| {
-                    AkunError::HeaderCorruptOrTampered("Failed to deserialize SQLite vault.".into())
-                })?;
-        }
-        enforce_foreign_keys(&conn)?;
+        let conn = open_vault_db(&db_bytes)?;
 
         // Clean any leftover vault.akun.tmp only after verifying vault.akun integrity.
         let leftover_tmp = vault_dir.join(format!("{}.tmp", VAULT_FILE_NAME));
@@ -291,7 +334,6 @@ impl VaultSession {
             sealed_priv,
             header,
             last_activity_utc_ms: now_utc_ms,
-            auto_lock_timeout_ms: Some(120_000),
             manifest_generation: existing_gen.max(1),
             global_lead_days: DEFAULT_LEAD_DAYS.to_vec(),
             overdue_alert_enabled: false,
@@ -308,18 +350,25 @@ impl VaultSession {
 
         // Crash-safe sealed_inbox.akun ingestion (03 § 3.2):
         // Commit vault.akun atomically BEFORE truncating sealed_inbox.akun!
-        let (ingested_count, partial_discarded) =
-            session.ingest_sealed_inbox(now_utc_ms, local_offset_minutes)?;
+        // Queued PC writes must never be able to keep the owner out of the vault.
+        let (ingested_count, warning) =
+            match session.ingest_sealed_inbox(now_utc_ms, local_offset_minutes) {
+                Ok((count, partial)) => (
+                    count,
+                    partial.then(|| "partial_trailing_frame_discarded".to_string()),
+                ),
+                Err(_) => {
+                    // Storage failed (for example a full disk). Open the vault exactly as it is on
+                    // disk and leave the queue in place for the next unlock.
+                    session.conn = open_vault_db(&db_bytes)?;
+                    (0, Some("sealed_inbox_deferred".to_string()))
+                }
+            };
 
-        let warning = if partial_discarded {
-            Some("partial_trailing_frame_discarded".to_string())
-        } else {
-            None
-        };
-
-        let pending_conflicts = session.count_pending_conflicts()?;
+        let pending_conflicts = session.count_pending_review()?;
         let today = format_iso_date(utc_ms_to_local_date(now_utc_ms, local_offset_minutes));
-        session.write_reminder_manifest(&today, local_offset_minutes, now_utc_ms)?;
+        // The schedule is rebuilt after every change, so failing to write it now is not fatal.
+        let _ = session.write_reminder_manifest(&today, local_offset_minutes, now_utc_ms);
 
         let summary = UnlockSummary {
             pending_sealed_count: ingested_count,
@@ -340,12 +389,50 @@ impl VaultSession {
         self.last_activity_utc_ms = now_utc_ms;
     }
 
-    pub fn is_auto_lock_expired(&self, now_utc_ms: i64) -> bool {
-        match self.auto_lock_timeout_ms {
-            Some(0) => true,
-            Some(timeout) if timeout > 0 => now_utc_ms.saturating_sub(self.last_activity_utc_ms) >= timeout,
-            _ => false,
+    /// Runs `f` in a savepoint, so a failed operation leaves no partial rows behind.
+    pub(crate) fn atomically<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> AkunResult<T>,
+    ) -> AkunResult<T> {
+        self.conn.execute_batch("SAVEPOINT akun_op")?;
+        match f(self) {
+            Ok(v) => {
+                self.conn.execute_batch("RELEASE akun_op")?;
+                Ok(v)
+            }
+            Err(e) => {
+                self.conn
+                    .execute_batch("ROLLBACK TO akun_op; RELEASE akun_op")?;
+                Err(e)
+            }
         }
+    }
+
+    /// Empty in-memory session used to check a write before it is queued. Never persisted.
+    pub(crate) fn scratch(now_utc_ms: i64) -> AkunResult<Self> {
+        let conn = Connection::open_in_memory()?;
+        init_schema(&conn)?;
+        Ok(Self {
+            vault_dir: PathBuf::new(),
+            conn,
+            dek: Zeroizing::new([0u8; 32]),
+            sealed_priv: Zeroizing::new([0u8; 32]),
+            header: VaultHeader {
+                version: VAULT_VERSION,
+                flags: 0,
+                salt: [0u8; 32],
+                kdf: KdfParams::default(),
+                wrapped_dek_nonce: [0u8; 24],
+                wrapped_dek_passphrase_ct: [0u8; 48],
+                sealed_pub: [0u8; 32],
+                payload_nonce: [0u8; 24],
+            },
+            last_activity_utc_ms: now_utc_ms,
+            manifest_generation: 1,
+            global_lead_days: DEFAULT_LEAD_DAYS.to_vec(),
+            overdue_alert_enabled: false,
+            lockscreen_private: true,
+        })
     }
 
     pub fn persist_vault_atomic(&mut self) -> AkunResult<()> {
@@ -398,52 +485,39 @@ impl VaultSession {
             return Ok((0, false));
         }
         let scan = read_and_open_sealed_inbox(&inbox, &self.sealed_priv, &self.header.sealed_pub)?;
-        if scan.frames.is_empty() && !scan.partial_trailing_frame_discarded {
+        if scan.frames.is_empty()
+            && scan.unreadable_frames == 0
+            && !scan.partial_trailing_frame_discarded
+        {
             let _ = fs::remove_file(&inbox);
             return Ok((0, false));
         }
 
-        let applied_count = scan.frames.len();
+        let mut applied_count = 0usize;
         let today = format_iso_date(utc_ms_to_local_date(now_utc_ms, local_offset_minutes));
 
         for frame in &scan.frames {
-            let parsed: serde_json::Value =
-                serde_json::from_str(&frame.payload_json).map_err(|_| {
-                    AkunError::HeaderCorruptOrTampered("Malformed JSON inside sealed inbox frame.".into())
-                })?;
-
-            // Verify AAD-bound client_id & idempotency_key match inner payload
-            let inner_cid = parsed
-                .get("client_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&frame.client_id);
-            let inner_idem = parsed
-                .get("idempotency_key")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&frame.idempotency_key);
-            if inner_cid != frame.client_id || inner_idem != frame.idempotency_key {
-                return Err(AkunError::HeaderCorruptOrTampered(
-                    "Sealed frame inner identity mismatch with AAD header.".into(),
-                ));
+            let applied = self.atomically(|sess| {
+                sess.apply_sealed_frame(frame, now_utc_ms, &today, local_offset_minutes)
+            });
+            match applied {
+                Ok(()) => applied_count += 1,
+                Err(e) => self.store_rejected_op(frame, &e, now_utc_ms)?,
             }
-
-            let op = parsed.get("op").and_then(|v| v.as_str()).unwrap_or("");
-            let params = parsed
-                .get("params")
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            let _ = crate::sync::dedup::apply_sync_operation(
-                self,
-                &frame.client_id,
-                op,
-                &params,
-                now_utc_ms,
-                &today,
-                local_offset_minutes,
-                false, // defer commit until whole inbox completes
-            )?;
         }
 
+        if scan.unreadable_frames > 0 {
+            self.write_audit(
+                "sealed_frames_unreadable",
+                None,
+                "system",
+                &format!(
+                    "Skipped {} queued update(s) that failed authentication.",
+                    scan.unreadable_frames
+                ),
+                now_utc_ms,
+            )?;
+        }
         if scan.partial_trailing_frame_discarded {
             self.write_audit(
                 "partial_trailing_frame_discarded",
@@ -465,6 +539,43 @@ impl VaultSession {
         }
 
         Ok((applied_count, scan.partial_trailing_frame_discarded))
+    }
+
+    fn apply_sealed_frame(
+        &mut self,
+        frame: &OpenedSealedFrame,
+        now_utc_ms: i64,
+        today: &str,
+        local_offset_minutes: i32,
+    ) -> AkunResult<()> {
+        let parsed: serde_json::Value = serde_json::from_str(&frame.payload_json)
+            .map_err(|_| AkunError::InvalidRpcRequest("Queued update is not valid JSON.".into()))?;
+
+        // Verify AAD-bound client_id & idempotency_key match inner payload
+        let matches_header = |key: &str, expected: &str| {
+            parsed
+                .get(key)
+                .and_then(|v| v.as_str())
+                .is_none_or(|v| v == expected)
+        };
+        if !matches_header("client_id", &frame.client_id)
+            || !matches_header("idempotency_key", &frame.idempotency_key)
+        {
+            return Err(AkunError::HeaderCorruptOrTampered(
+                "Queued update identity does not match its header.".into(),
+            ));
+        }
+        crate::sync::dedup::apply_sync_operation(
+            self,
+            &frame.client_id,
+            parsed.get("op").and_then(|v| v.as_str()).unwrap_or(""),
+            parsed.get("params").unwrap_or(&serde_json::Value::Null),
+            now_utc_ms,
+            today,
+            local_offset_minutes,
+            false, // defer commit until whole inbox completes
+        )
+        .map(|_| ())
     }
 
     pub fn write_audit(
@@ -492,6 +603,91 @@ impl VaultSession {
         Ok(count.max(0) as usize)
     }
 
+    /// Everything waiting for the user on the Bridge screen: conflicts plus rejected updates.
+    pub fn count_pending_review(&self) -> AkunResult<usize> {
+        let rejected: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM rejected_sync_ops", [], |r| r.get(0))?;
+        Ok(self.count_pending_conflicts()? + rejected.max(0) as usize)
+    }
+
+    fn store_rejected_op(
+        &self,
+        frame: &OpenedSealedFrame,
+        error: &AkunError,
+        now_utc_ms: i64,
+    ) -> AkunResult<()> {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&frame.payload_json).unwrap_or(serde_json::Value::Null);
+        let op = parsed.get("op").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let field = |k: &str| {
+            parsed
+                .pointer(&format!("/params/{}", k))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let name = ["service_name", "carrier_name", "provider_name", "title"]
+            .iter()
+            .find_map(|k| field(k));
+        let identity = ["email_or_username", "phone_number_e164", "linked_email"]
+            .iter()
+            .find_map(|k| field(k));
+        let label = match (name, identity) {
+            (Some(n), Some(i)) => format!("{} ({})", n, i),
+            (Some(s), None) | (None, Some(s)) => s.to_string(),
+            (None, None) => "Unnamed update".to_string(),
+        };
+        // Deterministic id: replaying the inbox after a crash must not duplicate the row.
+        let reject_id = blake3::hash(
+            format!(
+                "{}\n{}\n{}",
+                frame.client_id, frame.idempotency_key, frame.payload_json
+            )
+            .as_bytes(),
+        )
+        .to_hex()
+        .to_string();
+        self.conn.execute(
+            "INSERT OR IGNORE INTO rejected_sync_ops (reject_id, op, label, error_message, payload_json, client_id, received_at_utc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                reject_id,
+                op,
+                label,
+                error.message(),
+                frame.payload_json,
+                frame.client_id,
+                frame.received_at_utc
+            ],
+        )?;
+        self.write_audit(
+            "sealed_op_rejected",
+            None,
+            "system",
+            &format!("Queued {} could not be applied: {}", op, error.code()),
+            now_utc_ms,
+        )
+    }
+
+    pub fn list_rejected_ops(&self) -> AkunResult<Vec<RejectedSyncOpView>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT reject_id, op, label, error_message, client_id, received_at_utc
+             FROM rejected_sync_ops ORDER BY received_at_utc DESC, reject_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(RejectedSyncOpView {
+                reject_id: r.get(0)?,
+                op: r.get(1)?,
+                label: r.get(2)?,
+                error_message: r.get(3)?,
+                client_id: r.get(4)?,
+                received_at_utc: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Resolves an existing active credential by email, or creates a password-nullable stub (`password_secret = NULL`).
     pub fn resolve_or_stub_linked_account(
         &self,
@@ -506,22 +702,6 @@ impl VaultSession {
             ));
         }
 
-        // First look up any active credential matching email_or_username case-insensitively
-        let existing: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT c.record_id FROM credentials c
-                 JOIN records r ON r.id = c.record_id
-                 WHERE LOWER(c.email_or_username) = ?1 AND r.is_archived = 0
-                 ORDER BY r.updated_at_utc DESC LIMIT 1",
-                [&norm_email],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(id) = existing {
-            return Ok((id, false));
-        }
-
         let derived_domain = if norm_email.ends_with("@gmail.com") {
             "gmail.com".to_string()
         } else {
@@ -534,7 +714,7 @@ impl VaultSession {
         };
         let ckey = credential_canonical_key(&derived_domain, &service_name, &norm_email);
 
-        // Also check by canonical_key
+        // The mailbox account itself wins over other services that share the same login email
         let existing_ckey: Option<String> = self
             .conn
             .query_row(
@@ -544,6 +724,22 @@ impl VaultSession {
             )
             .optional()?;
         if let Some(id) = existing_ckey {
+            return Ok((id, false));
+        }
+
+        // Otherwise use the most recent credential that signs in with this email
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT c.record_id FROM credentials c
+                 JOIN records r ON r.id = c.record_id
+                 WHERE LOWER(c.email_or_username) = ?1 AND r.is_archived = 0
+                 ORDER BY r.updated_at_utc DESC LIMIT 1",
+                [&norm_email],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = existing {
             return Ok((id, false));
         }
 
@@ -577,14 +773,38 @@ impl VaultSession {
         now_utc_ms: i64,
         local_offset_minutes: i32,
     ) -> AkunResult<(String, i64)> {
-        let (record_id, rev) = self.upsert_record_inner(
-            req,
-            origin,
-            now_utc_ms,
-            local_offset_minutes,
-            true,
-        )?;
-        Ok((record_id, rev))
+        let saved = self.atomically(|sess| {
+            sess.upsert_record_inner(req, origin, now_utc_ms, local_offset_minutes, false)
+        })?;
+        self.commit(now_utc_ms, local_offset_minutes)?;
+        Ok(saved)
+    }
+
+    /// Prunes logs, writes `vault.akun`, then refreshes the reminder schedule.
+    fn commit(&mut self, now_utc_ms: i64, local_offset_minutes: i32) -> AkunResult<()> {
+        run_bounded_pruning(&self.conn, now_utc_ms)?;
+        self.persist_vault_atomic()?;
+        let today = format_iso_date(utc_ms_to_local_date(now_utc_ms, local_offset_minutes));
+        self.write_reminder_manifest(&today, local_offset_minutes, now_utc_ms)?;
+        Ok(())
+    }
+
+    fn ensure_key_is_free(&self, canonical_key: &str, record_id: &str) -> AkunResult<()> {
+        let taken: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT title FROM records WHERE canonical_key = ?1 AND id != ?2 AND is_archived = 0 LIMIT 1",
+                [canonical_key, record_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match taken {
+            Some(title) => Err(AkunError::SqliteConstraintViolation(format!(
+                "This account is already saved as \"{}\". Edit that record instead.",
+                title
+            ))),
+            None => Ok(()),
+        }
     }
 
     pub fn upsert_record_inner(
@@ -595,16 +815,51 @@ impl VaultSession {
         local_offset_minutes: i32,
         commit_disk: bool,
     ) -> AkunResult<(String, i64)> {
-        let is_update = req
-            .record_id
-            .as_deref()
-            .map(|id| !id.trim().is_empty())
-            .unwrap_or(false);
-        let record_id = req
-            .record_id
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(new_uuid_v7);
+        let requested_id = req.record_id.clone().filter(|s| !s.trim().is_empty());
+        let existing = match requested_id.as_deref() {
+            Some(id) => match self.get_record_detail(id, true) {
+                Ok(d) => Some(d),
+                Err(AkunError::RecordNotFound(_)) => None,
+                Err(e) => return Err(e),
+            },
+            None => None,
+        };
+        let record_id = requested_id.unwrap_or_else(new_uuid_v7);
+        let mut merged = match &existing {
+            Some(d) if d.record_type != req.record_type => {
+                return Err(AkunError::InvalidRpcRequest(format!(
+                    "record_id belongs to a {} record, not {}.",
+                    d.record_type.as_str(),
+                    req.record_type.as_str()
+                )))
+            }
+            Some(d) => req.merged_over(d),
+            None => req.clone(),
+        };
+        merged.drop_blank_optionals();
+        let req = &merged;
+        for (field, value) in [
+            ("started_at_utc", req.started_at_utc),
+            ("activated_at_utc", req.activated_at_utc),
+            ("expires_at_utc", req.expires_at_utc),
+        ] {
+            if let Some(v) = value {
+                validate_utc_ms(field, v)?;
+            }
+        }
+        for (field, value, max) in [
+            ("duration_months", req.plan_duration_months, MAX_DURATION_MONTHS),
+            ("duration_days", req.plan_duration_days, MAX_DURATION_DAYS),
+            ("billing_cycle_days", req.billing_cycle_days, MAX_DURATION_DAYS),
+        ] {
+            if value.is_some_and(|v| !(1..=max).contains(&v)) {
+                return Err(AkunError::InvalidRpcRequest(format!(
+                    "{} must be between 1 and {}.",
+                    field, max
+                )));
+            }
+        }
+        let old_expiry_date = existing.as_ref().and_then(stored_expiry_date);
 
         let tags_json = serde_json::to_string(req.tags.as_deref().unwrap_or(&[]))
             .unwrap_or_else(|_| "[]".to_string());
@@ -637,18 +892,7 @@ impl VaultSession {
             None
         };
 
-        let existing_rev: Option<i64> = if is_update {
-            self.conn
-                .query_row(
-                    "SELECT revision FROM records WHERE id = ?1",
-                    [&record_id],
-                    |r| r.get(0),
-                )
-                .optional()?
-        } else {
-            None
-        };
-
+        let existing_rev: Option<i64> = existing.as_ref().map(|d| d.revision);
         let new_rev = existing_rev.map(|r| r + 1).unwrap_or(1);
 
         match req.record_type {
@@ -691,11 +935,13 @@ impl VaultSession {
                     .map(normalize_whitespace)
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| email_host(&email).unwrap_or_else(|| "Account".into()));
-                let service_domain = normalize_domain_or_service(
-                    req.service_domain.as_deref().unwrap_or(""),
-                    &service_name,
-                    &email,
-                );
+                // Stored only when given; the key falls back to the service name on its own.
+                let raw_domain = req.service_domain.as_deref().unwrap_or("").trim();
+                let service_domain = if raw_domain.is_empty() {
+                    String::new()
+                } else {
+                    normalize_domain_or_service(raw_domain, &service_name, &email)
+                };
                 let title = req
                     .title
                     .as_deref()
@@ -704,23 +950,10 @@ impl VaultSession {
                     .unwrap_or_else(|| service_name.clone());
                 let ckey = credential_canonical_key(&service_domain, &service_name, &email);
 
-                // Preserve existing secrets on manual update if omitted (None)
-                let (existing_pw, existing_totp, existing_rec): (Option<String>, Option<String>, String) =
-                    if existing_rev.is_some() {
-                        self.conn
-                            .query_row(
-                                "SELECT password_secret, totp_secret, recovery_notes FROM credentials WHERE record_id = ?1",
-                                [&record_id],
-                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                            )
-                            .optional()?
-                            .unwrap_or((None, None, String::new()))
-                    } else {
-                        (None, None, String::new())
-                    };
-                let pw = req.password_secret.clone().or(existing_pw);
-                let totp = req.totp_secret.clone().or(existing_totp);
-                let rec = req.recovery_notes.clone().unwrap_or(existing_rec);
+                self.ensure_key_is_free(&ckey, &record_id)?;
+                let pw = req.password_secret.clone();
+                let totp = req.totp_secret.clone();
+                let rec = req.recovery_notes.clone().unwrap_or_default();
 
                 let chash = hash_credential(
                     &service_name,
@@ -775,6 +1008,7 @@ impl VaultSession {
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| carrier.clone());
                 let ckey = esim_canonical_key(&phone)?;
+                self.ensure_key_is_free(&ckey, &record_id)?;
                 let (expires_at_utc, expiry_local_date) = resolve_optional_expiry(
                     req.started_at_utc.or(req.activated_at_utc).unwrap_or(now_utc_ms),
                     req.expires_at_utc,
@@ -844,6 +1078,7 @@ impl VaultSession {
                         &record_id,
                         req.reminder_enabled.unwrap_or(true),
                         req.lead_days.as_deref(),
+                        old_expiry_date != expiry_local_date,
                     )?;
                 }
             }
@@ -881,19 +1116,7 @@ impl VaultSession {
                     .unwrap_or_else(|| title.clone());
                 let ckey = vpn_canonical_key(&provider, &linked_email_or_title);
 
-                let existing_cfg: Option<String> = if existing_rev.is_some() {
-                    self.conn
-                        .query_row(
-                            "SELECT config_secret FROM vpn_proxy_records WHERE record_id = ?1",
-                            [&record_id],
-                            |r| r.get(0),
-                        )
-                        .optional()?
-                        .flatten()
-                } else {
-                    None
-                };
-                let config_secret = req.config_secret.clone().or(existing_cfg);
+                let config_secret = req.config_secret.clone();
                 let auto_renew = req.auto_renew.unwrap_or(false);
 
                 let chash = hash_vpn_proxy(
@@ -954,6 +1177,7 @@ impl VaultSession {
                     &record_id,
                     req.reminder_enabled.unwrap_or(true),
                     req.lead_days.as_deref(),
+                    old_expiry_date.as_deref() != Some(expiry_local_date.as_str()),
                 )?;
             }
             RecordType::Subscription => {
@@ -1044,6 +1268,7 @@ impl VaultSession {
                     &record_id,
                     req.reminder_enabled.unwrap_or(true),
                     req.lead_days.as_deref(),
+                    old_expiry_date.as_deref() != Some(expiry_local_date.as_str()),
                 )?;
             }
         }
@@ -1061,10 +1286,7 @@ impl VaultSession {
         )?;
 
         if commit_disk {
-            run_bounded_pruning(&self.conn, now_utc_ms)?;
-            self.persist_vault_atomic()?;
-            let today = format_iso_date(utc_ms_to_local_date(now_utc_ms, local_offset_minutes));
-            self.write_reminder_manifest(&today, local_offset_minutes, now_utc_ms)?;
+            self.commit(now_utc_ms, local_offset_minutes)?;
         }
 
         Ok((record_id, new_rev))
@@ -1128,6 +1350,7 @@ impl VaultSession {
         record_id: &str,
         enabled: bool,
         lead_days: Option<&[i32]>,
+        expiry_changed: bool,
     ) -> AkunResult<()> {
         let lead_json = lead_days.map(|l| serde_json::to_string(l).unwrap_or_default());
         self.conn.execute(
@@ -1137,6 +1360,23 @@ impl VaultSession {
                enabled = excluded.enabled,
                lead_days_json = COALESCE(excluded.lead_days_json, reminder_policies.lead_days_json)",
             params![record_id, if enabled { 1 } else { 0 }, lead_json],
+        )?;
+        if expiry_changed {
+            // Alerts already sent, snoozed, or dismissed belonged to the previous expiry.
+            self.reset_reminder_progress(record_id)?;
+        }
+        Ok(())
+    }
+
+    fn reset_reminder_progress(&self, record_id: &str) -> AkunResult<()> {
+        self.conn.execute(
+            "UPDATE reminder_policies SET
+               snoozed_until_utc = NULL,
+               dismissed_for_expiry_utc = NULL,
+               last_notified_tier_days = NULL,
+               last_notified_local_date = NULL
+             WHERE record_id = ?1",
+            [record_id],
         )?;
         Ok(())
     }
@@ -1261,12 +1501,15 @@ impl VaultSession {
                    s.vendor_name LIKE '%' || ?3 || '%' ESCAPE '\\' OR
                    c_link.email_or_username LIKE '%' || ?3 || '%' ESCAPE '\\'
                )
-             ORDER BY r.updated_at_utc DESC
+               AND (?6 IS NULL OR EXISTS (
+                   SELECT 1 FROM json_each(r.tags_json) t WHERE LOWER(t.value) = LOWER(?6)
+               ))
+             ORDER BY r.updated_at_utc DESC, r.id
              LIMIT ?4 OFFSET ?5",
         )?;
 
         let rows = stmt.query_map(
-            params![include_archived, type_filter, q_opt, limit, offset],
+            params![include_archived, type_filter, q_opt, limit, offset, tag_filter],
             |row| {
                 let rtype_str: String = row.get(1)?;
                 let rtype = RecordType::parse(&rtype_str).unwrap_or(RecordType::Note);
@@ -1332,13 +1575,7 @@ impl VaultSession {
 
         let mut results = Vec::new();
         for item in rows {
-            let s = item?;
-            if let Some(tf) = tag_filter {
-                if !s.tags.iter().any(|t| t.eq_ignore_ascii_case(tf)) {
-                    continue;
-                }
-            }
-            results.push(s);
+            results.push(item?);
         }
         Ok(results)
     }
@@ -1378,13 +1615,15 @@ impl VaultSession {
                         |r| {
                             let pw: Option<String> = r.get(3)?;
                             let totp: Option<String> = r.get(4)?;
+                            let recovery: String = r.get(5)?;
                             Ok(CredentialDetail {
                                 service_name: r.get(0)?,
                                 service_domain: r.get(1)?,
                                 email_or_username: r.get(2)?,
                                 has_password: pw.as_deref().map(|s| !s.is_empty()).unwrap_or(false),
                                 has_totp: totp.as_deref().map(|s| !s.is_empty()).unwrap_or(false),
-                                recovery_notes: r.get(5)?,
+                                has_recovery_notes: !recovery.trim().is_empty(),
+                                recovery_notes: if include_secrets { recovery } else { String::new() },
                                 password_secret: if include_secrets { pw } else { None },
                                 totp_secret: if include_secrets { totp } else { None },
                             })
@@ -1610,6 +1849,16 @@ impl VaultSession {
                 )
                 .optional()?
                 .flatten(),
+            "recovery_notes" => self
+                .conn
+                .query_row(
+                    "SELECT recovery_notes FROM credentials WHERE record_id = ?1",
+                    [record_id],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten()
+                .filter(|s| !s.trim().is_empty()),
             "config_secret" => self
                 .conn
                 .query_row(
@@ -1787,11 +2036,11 @@ impl VaultSession {
                         .unwrap_or_else(|| utc_ms_to_local_date(cur_exp_ms, local_offset_minutes));
                     let anchor = if cur_date > today { cur_date } else { today };
                     if let Some(m) = duration_months.or(def_months) {
-                        add_months_clamped(anchor, m.max(1))
+                        add_months_clamped(anchor, m.max(1))?
                     } else if let Some(d) = duration_days.or(def_days) {
-                        add_days(anchor, d.max(1))
+                        add_days(anchor, d.max(1))?
                     } else {
-                        add_months_clamped(anchor, 1)
+                        add_months_clamped(anchor, 1)?
                     }
                 };
                 let new_iso = format_iso_date(new_date);
@@ -1842,7 +2091,7 @@ impl VaultSession {
                 )?;
             }
             ExpiryAckAction::Snooze { duration_hours } => {
-                let snooze_ms = now_utc_ms + (*duration_hours).max(1) * 3_600_000;
+                let snooze_ms = now_utc_ms + (*duration_hours).clamp(1, 24 * 366) * 3_600_000;
                 self.conn.execute(
                     "INSERT INTO reminder_policies (record_id, enabled, snoozed_until_utc)
                      VALUES (?1, 1, ?2)
@@ -1881,7 +2130,16 @@ impl VaultSession {
         };
         self.overdue_alert_enabled = manifest.overdue_alert_enabled;
         self.lockscreen_private = manifest.lockscreen_private;
+        self.absorb_notified_state(&manifest, now_utc_ms)?;
+        Ok(self.manifest_generation)
+    }
 
+    /// Copies which alerts were already sent from the on-disk schedule into the vault.
+    fn absorb_notified_state(
+        &self,
+        manifest: &ReminderManifest,
+        now_utc_ms: i64,
+    ) -> AkunResult<()> {
         for item in &manifest.items {
             if item.last_notified_tier_days.is_none() && item.last_notified_local_date.is_none() {
                 continue;
@@ -1911,17 +2169,23 @@ impl VaultSession {
                            WHEN excluded.last_notified_tier_days IS NULL THEN reminder_policies.last_notified_tier_days
                            ELSE MIN(reminder_policies.last_notified_tier_days, excluded.last_notified_tier_days)
                        END,
-                       last_notified_local_date = COALESCE(excluded.last_notified_local_date, reminder_policies.last_notified_local_date)",
+                       last_notified_local_date = COALESCE(excluded.last_notified_local_date, reminder_policies.last_notified_local_date),
+                       snoozed_until_utc = CASE
+                           -- The schedule drops an elapsed snooze once its alert has fired.
+                           WHEN ?4 IS NULL AND reminder_policies.snoozed_until_utc <= ?5 THEN NULL
+                           ELSE reminder_policies.snoozed_until_utc
+                       END",
                     params![
                         item.record_id,
                         item.last_notified_tier_days,
-                        item.last_notified_local_date
+                        item.last_notified_local_date,
+                        item.snoozed_until_utc,
+                        now_utc_ms
                     ],
                 )?;
             }
         }
-        let _ = now_utc_ms;
-        Ok(self.manifest_generation)
+        Ok(())
     }
 
     pub fn build_reminder_manifest(
@@ -2056,7 +2320,7 @@ impl VaultSession {
                 record_title: r.get(2)?,
                 record_type: RecordType::parse(&rt).unwrap_or(RecordType::Note),
                 canonical_key: r.get(4)?,
-                incoming_payload_json: r.get(5)?,
+                incoming_payload_json: mask_payload_secrets(&r.get::<_, String>(5)?),
                 conflicting_fields: fields,
                 client_id: r.get(7)?,
                 detected_at_utc: r.get(8)?,
@@ -2076,6 +2340,25 @@ impl VaultSession {
         now_utc_ms: i64,
         local_offset_minutes: i32,
     ) -> AkunResult<String> {
+        let status = self.atomically(|sess| {
+            sess.resolve_conflict_inner(req, now_utc_ms, local_offset_minutes)
+        })?;
+        self.commit(now_utc_ms, local_offset_minutes)?;
+        Ok(status)
+    }
+
+    fn resolve_conflict_inner(
+        &mut self,
+        req: &ConflictResolutionRequest,
+        now_utc_ms: i64,
+        local_offset_minutes: i32,
+    ) -> AkunResult<String> {
+        if matches!(
+            req.resolution.as_str(),
+            "discard_rejected" | "save_rejected_as_note"
+        ) {
+            return self.resolve_rejected_op(req, now_utc_ms, local_offset_minutes);
+        }
         let (target_id, incoming_json): (String, String) = self.conn.query_row(
             "SELECT target_record_id, incoming_payload_json FROM sync_conflicts WHERE conflict_id = ?1 AND status = 'pending'",
             [&req.conflict_id],
@@ -2120,11 +2403,53 @@ impl VaultSession {
             &format!("Resolved conflict {} as {}", req.conflict_id, new_status),
             now_utc_ms,
         )?;
-        run_bounded_pruning(&self.conn, now_utc_ms)?;
-        self.persist_vault_atomic()?;
-        let today = format_iso_date(utc_ms_to_local_date(now_utc_ms, local_offset_minutes));
-        self.write_reminder_manifest(&today, local_offset_minutes, now_utc_ms)?;
         Ok(new_status.to_string())
+    }
+
+    fn resolve_rejected_op(
+        &mut self,
+        req: &ConflictResolutionRequest,
+        now_utc_ms: i64,
+        local_offset_minutes: i32,
+    ) -> AkunResult<String> {
+        let (label, error, payload): (String, String, String) = self.conn.query_row(
+            "SELECT label, error_message, payload_json FROM rejected_sync_ops WHERE reject_id = ?1",
+            [&req.conflict_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let saved = req.resolution == "save_rejected_as_note";
+        if saved {
+            let params = serde_json::from_str::<serde_json::Value>(&payload)
+                .ok()
+                .and_then(|v| v.get("params").cloned())
+                .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                .unwrap_or(payload);
+            let note: UpsertRecordRequest = serde_json::from_value(serde_json::json!({
+                "record_type": "note",
+                "title": format!("Rejected PC update: {}", label),
+                "notes": format!("{}\n\n{}", error, params)
+            }))
+            .map_err(|_| AkunError::InvalidRpcRequest("Could not build note.".into()))?;
+            self.upsert_record_inner(
+                &note,
+                SourceOrigin::Manual,
+                now_utc_ms,
+                local_offset_minutes,
+                false,
+            )?;
+        }
+        self.conn.execute(
+            "DELETE FROM rejected_sync_ops WHERE reject_id = ?1",
+            [&req.conflict_id],
+        )?;
+        self.write_audit(
+            "sealed_op_resolved",
+            None,
+            "user",
+            if saved { "Saved rejected update as a note" } else { "Discarded rejected update" },
+            now_utc_ms,
+        )?;
+        Ok(if saved { "saved_as_note" } else { "discarded" }.to_string())
     }
 
     fn apply_incoming_fields(
@@ -2140,145 +2465,96 @@ impl VaultSession {
             None => true,
             Some(list) => list.iter().any(|s| s == f),
         };
-        let mut upsert = UpsertRecordRequest {
-            record_id: Some(target_id.to_string()),
-            record_type: detail.record_type,
-            title: Some(detail.title.clone()),
-            notes: Some(detail.notes.clone()),
-            tags: Some(detail.tags.clone()),
-            match_by_title: false,
-            service_name: detail.credential.as_ref().map(|c| c.service_name.clone()),
-            service_domain: detail.credential.as_ref().map(|c| c.service_domain.clone()),
-            email_or_username: detail.credential.as_ref().map(|c| c.email_or_username.clone()),
-            password_secret: detail.credential.as_ref().and_then(|c| c.password_secret.clone()),
-            totp_secret: detail.credential.as_ref().and_then(|c| c.totp_secret.clone()),
-            recovery_notes: detail.credential.as_ref().map(|c| c.recovery_notes.clone()),
-            phone_number_e164: detail.esim.as_ref().map(|e| e.phone_number_e164.clone()),
-            carrier_name: detail.esim.as_ref().map(|e| e.carrier_name.clone()),
-            iccid: detail.esim.as_ref().and_then(|e| e.iccid.clone()),
-            eid: detail.esim.as_ref().and_then(|e| e.eid.clone()),
-            plan_name: detail.esim.as_ref().map(|e| e.plan_name.clone()),
-            activated_at_utc: detail.esim.as_ref().and_then(|e| e.activated_at_utc),
-            grace_days: detail.esim.as_ref().map(|e| e.grace_days),
-            provider_name: detail
-                .vpn_proxy
-                .as_ref()
-                .map(|v| v.provider_name.clone())
-                .or_else(|| detail.subscription.as_ref().map(|s| s.vendor_name.clone())),
-            protocol: detail.vpn_proxy.as_ref().and_then(|v| v.protocol.clone()),
-            endpoint_host: detail.vpn_proxy.as_ref().and_then(|v| v.endpoint_host.clone()),
-            plan_duration_days: detail.vpn_proxy.as_ref().and_then(|v| v.plan_duration_days),
-            plan_duration_months: detail
-                .vpn_proxy
-                .as_ref()
-                .and_then(|v| v.plan_duration_months)
-                .or_else(|| detail.subscription.as_ref().and_then(|s| s.plan_duration_months)),
-            billing_cycle_days: detail.subscription.as_ref().and_then(|s| s.billing_cycle_days),
-            started_at_utc: detail
-                .vpn_proxy
-                .as_ref()
-                .map(|v| v.started_at_utc)
-                .or_else(|| detail.subscription.as_ref().map(|s| s.started_at_utc)),
-            expires_at_utc: detail
-                .vpn_proxy
-                .as_ref()
-                .map(|v| v.expires_at_utc)
-                .or_else(|| detail.subscription.as_ref().map(|s| s.expires_at_utc))
-                .or_else(|| detail.esim.as_ref().and_then(|e| e.expires_at_utc)),
-            expiry_local_date: detail
-                .vpn_proxy
-                .as_ref()
-                .map(|v| v.expiry_local_date.clone())
-                .or_else(|| detail.subscription.as_ref().map(|s| s.expiry_local_date.clone()))
-                .or_else(|| detail.esim.as_ref().and_then(|e| e.expiry_local_date.clone())),
-            auto_renew: detail
-                .vpn_proxy
-                .as_ref()
-                .map(|v| v.auto_renew)
-                .or_else(|| detail.subscription.as_ref().map(|s| s.auto_renew)),
-            config_secret: detail.vpn_proxy.as_ref().and_then(|v| v.config_secret.clone()),
-            linked_account_id: detail
-                .esim
-                .as_ref()
-                .and_then(|e| e.linked_account_id.clone())
-                .or_else(|| detail.vpn_proxy.as_ref().and_then(|v| v.linked_account_id.clone()))
-                .or_else(|| detail.subscription.as_ref().and_then(|s| s.linked_account_id.clone())),
-            linked_email: None,
-            reminder_enabled: detail.reminder_policy.as_ref().map(|r| r.enabled),
-            lead_days: detail.reminder_policy.as_ref().and_then(|r| r.lead_days.clone()),
+        // Only accepted fields are set here; `merged_over` keeps everything else as stored.
+        let mut patch: UpsertRecordRequest = serde_json::from_value(serde_json::json!({
+            "record_id": target_id,
+            "record_type": detail.record_type,
+        }))
+        .map_err(|_| AkunError::InvalidRpcRequest("Could not build conflict update.".into()))?;
+        let text = |key: &str| {
+            incoming
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
         };
+        let number = |key: &str| incoming.get(key).and_then(|v| v.as_i64());
 
-        if allow("title") {
-            if let Some(s) = incoming.get("title").and_then(|v| v.as_str()) {
-                upsert.title = Some(s.to_string());
+        for (key, slot) in [
+            ("title", &mut patch.title),
+            ("service_name", &mut patch.service_name),
+            ("service_domain", &mut patch.service_domain),
+            ("email_or_username", &mut patch.email_or_username),
+            ("password_secret", &mut patch.password_secret),
+            ("totp_secret", &mut patch.totp_secret),
+            ("recovery_notes", &mut patch.recovery_notes),
+            ("phone_number_e164", &mut patch.phone_number_e164),
+            ("carrier_name", &mut patch.carrier_name),
+            ("iccid", &mut patch.iccid),
+            ("eid", &mut patch.eid),
+            ("plan_name", &mut patch.plan_name),
+            ("provider_name", &mut patch.provider_name),
+            ("protocol", &mut patch.protocol),
+            ("endpoint_host", &mut patch.endpoint_host),
+            ("config_secret", &mut patch.config_secret),
+        ] {
+            if allow(key) {
+                *slot = text(key);
             }
         }
         if allow("notes") || allow("body") {
-            if let Some(s) = incoming
-                .get("notes")
-                .or_else(|| incoming.get("body"))
-                .and_then(|v| v.as_str())
-            {
-                upsert.notes = Some(s.to_string());
+            patch.notes = text("body").or_else(|| text("notes"));
+        }
+        if allow("linked_account_id") || allow("linked_email") {
+            patch.linked_email = text("linked_email");
+        }
+        for (key, slot) in [
+            ("activated_at_utc", &mut patch.activated_at_utc),
+            ("grace_days", &mut patch.grace_days),
+            ("started_at_utc", &mut patch.started_at_utc),
+        ] {
+            if allow(key) {
+                *slot = number(key);
             }
         }
-        if allow("password_secret") {
-            if let Some(s) = incoming.get("password_secret").and_then(|v| v.as_str()) {
-                upsert.password_secret = Some(s.to_string());
-            }
+        if allow("auto_renew") {
+            patch.auto_renew = incoming.get("auto_renew").and_then(|v| v.as_bool());
         }
-        if allow("totp_secret") {
-            if let Some(s) = incoming.get("totp_secret").and_then(|v| v.as_str()) {
-                upsert.totp_secret = Some(s.to_string());
-            }
+        if allow("tags") {
+            patch.tags = incoming
+                .get("tags")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
         }
-        if allow("recovery_notes") {
-            if let Some(s) = incoming.get("recovery_notes").and_then(|v| v.as_str()) {
-                upsert.recovery_notes = Some(s.to_string());
-            }
+        if allow("lead_days") {
+            patch.lead_days = incoming
+                .get("lead_days")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
         }
-        if allow("service_name") {
-            if let Some(s) = incoming.get("service_name").and_then(|v| v.as_str()) {
-                upsert.service_name = Some(s.to_string());
-            }
-        }
-        if allow("plan_name") {
-            if let Some(s) = incoming.get("plan_name").and_then(|v| v.as_str()) {
-                upsert.plan_name = Some(s.to_string());
-            }
-        }
-        if allow("iccid") {
-            if let Some(s) = incoming.get("iccid").and_then(|v| v.as_str()) {
-                upsert.iccid = Some(s.to_string());
-            }
-        }
-        if allow("protocol") {
-            if let Some(s) = incoming.get("protocol").and_then(|v| v.as_str()) {
-                upsert.protocol = Some(s.to_string());
-            }
-        }
-        if allow("endpoint_host") {
-            if let Some(s) = incoming.get("endpoint_host").and_then(|v| v.as_str()) {
-                upsert.endpoint_host = Some(s.to_string());
-            }
-        }
-        if allow("config_secret") {
-            if let Some(s) = incoming.get("config_secret").and_then(|v| v.as_str()) {
-                upsert.config_secret = Some(s.to_string());
-            }
-        }
-        if allow("expires_at_utc") {
-            if let Some(v) = incoming.get("expires_at_utc").and_then(|v| v.as_i64()) {
-                upsert.expires_at_utc = Some(v);
-                upsert.expiry_local_date = Some(format_iso_date(utc_ms_to_local_date(
-                    v,
-                    local_offset_minutes,
-                )));
+        if allow("expiry_local_date") || allow("expires_at_utc") {
+            let days = number("duration_days").or_else(|| number("plan_duration_days"));
+            let months = number("duration_months").or_else(|| number("plan_duration_months"));
+            let started = number("started_at_utc")
+                .or_else(|| number("activated_at_utc"))
+                .or_else(|| detail.vpn_proxy.as_ref().map(|v| v.started_at_utc))
+                .or_else(|| detail.subscription.as_ref().map(|s| s.started_at_utc))
+                .unwrap_or(now_utc_ms);
+            (patch.expires_at_utc, patch.expiry_local_date) = resolve_optional_expiry(
+                started,
+                number("expires_at_utc"),
+                text("expiry_local_date").as_deref(),
+                months,
+                days,
+                local_offset_minutes,
+            )?;
+            if detail.record_type != RecordType::Esim {
+                patch.plan_duration_months = months;
+                patch.plan_duration_days = days;
+                patch.billing_cycle_days = days;
             }
         }
 
         let _ = self.upsert_record_inner(
-            &upsert,
+            &patch,
             SourceOrigin::Manual,
             now_utc_ms,
             local_offset_minutes,
@@ -2286,6 +2562,51 @@ impl VaultSession {
         )?;
         Ok(())
     }
+}
+
+fn stored_expiry_date(d: &RecordDetail) -> Option<String> {
+    d.esim
+        .as_ref()
+        .and_then(|e| e.expiry_local_date.clone())
+        .or_else(|| d.vpn_proxy.as_ref().map(|v| v.expiry_local_date.clone()))
+        .or_else(|| d.subscription.as_ref().map(|s| s.expiry_local_date.clone()))
+}
+
+/// Conflict listings only need field names, so secrets stay inside the core.
+fn mask_payload_secrets(payload_json: &str) -> String {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(payload_json) else {
+        return "{}".into();
+    };
+    for key in ["password_secret", "totp_secret", "recovery_notes", "config_secret"] {
+        if let Some(slot) = v.get_mut(key) {
+            *slot = serde_json::Value::Null;
+        }
+    }
+    v.to_string()
+}
+
+/// Evaluates due reminders against `reminder_manifest.json` and saves the result.
+///
+/// The caller must hold the core state lock: an unlocked session rewrites the same file, and its
+/// copy of the "already notified" state is updated here so the next rewrite does not lose it.
+pub fn sweep_reminder_manifest(
+    vault_dir: &Path,
+    session: Option<&mut VaultSession>,
+    local_date_iso: &str,
+    local_offset_minutes: i32,
+    now_utc_ms: i64,
+) -> AkunResult<LockedManifestEvalResult> {
+    let path = reminder_manifest_path(vault_dir);
+    let raw = fs::read_to_string(&path)?;
+    let result = evaluate_locked_manifest(&raw, local_date_iso, local_offset_minutes, now_utc_ms)?;
+    atomic_write_file(&path, result.updated_manifest_json.as_bytes())?;
+    if let Some(sess) = session {
+        let manifest: ReminderManifest = serde_json::from_str(&result.updated_manifest_json)
+            .map_err(|_| AkunError::StorageIoError("Failed to reread reminder manifest.".into()))?;
+        sess.manifest_generation = sess.manifest_generation.max(manifest.generation);
+        sess.absorb_notified_state(&manifest, now_utc_ms)?;
+    }
+    Ok(result)
 }
 
 fn read_existing_manifest_generation(vault_dir: &Path) -> Option<u64> {
@@ -2303,6 +2624,7 @@ pub fn resolve_optional_expiry(
     duration_days: Option<i64>,
     local_offset_minutes: i32,
 ) -> AkunResult<(Option<i64>, Option<String>)> {
+    let expiry_local_date = expiry_local_date.filter(|s| !s.trim().is_empty());
     if expires_at_utc.is_none()
         && expiry_local_date.is_none()
         && duration_months.is_none()
@@ -2329,6 +2651,10 @@ pub fn resolve_required_expiry(
     duration_days: Option<i64>,
     local_offset_minutes: i32,
 ) -> AkunResult<(i64, String)> {
+    validate_utc_ms("started_at_utc", started_at_utc)?;
+    if let Some(v) = expires_at_utc {
+        validate_utc_ms("expires_at_utc", v)?;
+    }
     if let Some(iso) = expiry_local_date.filter(|s| !s.trim().is_empty()) {
         let d = parse_iso_date(iso)?;
         let utc = expires_at_utc
@@ -2341,19 +2667,21 @@ pub fn resolve_required_expiry(
     }
     let start_date = utc_ms_to_local_date(started_at_utc, local_offset_minutes);
     let end_date = if let Some(m) = duration_months {
-        if m <= 0 {
-            return Err(AkunError::InvalidRpcRequest(
-                "duration_months must be positive.".into(),
-            ));
+        if !(1..=MAX_DURATION_MONTHS).contains(&m) {
+            return Err(AkunError::InvalidRpcRequest(format!(
+                "duration_months must be between 1 and {}.",
+                MAX_DURATION_MONTHS
+            )));
         }
-        add_months_clamped(start_date, m)
+        add_months_clamped(start_date, m)?
     } else if let Some(d) = duration_days {
-        if d <= 0 {
-            return Err(AkunError::InvalidRpcRequest(
-                "duration_days must be positive.".into(),
-            ));
+        if !(1..=MAX_DURATION_DAYS).contains(&d) {
+            return Err(AkunError::InvalidRpcRequest(format!(
+                "duration_days must be between 1 and {}.",
+                MAX_DURATION_DAYS
+            )));
         }
-        add_days(start_date, d)
+        add_days(start_date, d)?
     } else {
         return Err(AkunError::InvalidRpcRequest(
             "Provide expires_at_utc, expiry_local_date, duration_months, or duration_days.".into(),

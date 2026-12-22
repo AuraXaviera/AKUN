@@ -14,7 +14,7 @@ class ExpiryWorker(
     override suspend fun doWork(): Result {
         val repo = (applicationContext as? AkunApp)?.repository ?: VaultRepository(applicationContext)
         return try {
-            val env = repo.evaluateLockedManifestAtomic()
+            val env = repo.sweepReminders()
             if (env.ok && env.data != null) {
                 val triggers = env.data.optJSONArray("triggers_to_fire")
                 val count = triggers?.length() ?: 0
@@ -26,12 +26,15 @@ class ExpiryWorker(
                             break
                         }
                     }
-                    NotificationPrivacy.postExpiryAlert(applicationContext, count, anyUrgent)
+                    NotificationPrivacy.postExpiryAlert(
+                        applicationContext,
+                        count,
+                        anyUrgent,
+                        lockscreenPrivate = env.data.optBoolean("lockscreen_private", true)
+                    )
                 }
                 val nextAlarm = env.data.optLong("next_alarm_utc_ms", -1L)
-                if (nextAlarm > 0L) {
-                    ExpiryScheduler.scheduleNextAlarm(applicationContext, "next_sweep", nextAlarm)
-                }
+                ExpiryScheduler.setNextAlarm(applicationContext, nextAlarm.takeIf { it > 0L })
             }
             Result.success()
         } catch (_: Exception) {

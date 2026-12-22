@@ -19,6 +19,11 @@ class AkunPrefs(context: Context) {
         get() = prefs.getInt(KEY_CLIPBOARD_SEC, 30) // 30s default
         set(value) = prefs.edit().putInt(KEY_CLIPBOARD_SEC, value).apply()
 
+    /** When a copied secret must leave the clipboard, or 0 when nothing is pending. */
+    var clipboardClearAtUtcMs: Long
+        get() = prefs.getLong(KEY_CLIPBOARD_CLEAR_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_CLIPBOARD_CLEAR_AT, value).apply()
+
     var lockscreenPrivate: Boolean
         get() = prefs.getBoolean(KEY_LOCKSCREEN_PRIVATE, true)
         set(value) = prefs.edit().putBoolean(KEY_LOCKSCREEN_PRIVATE, value).apply()
@@ -41,6 +46,7 @@ class AkunPrefs(context: Context) {
         private const val KEY_FLAG_SECURE = "flag_secure"
         private const val KEY_AUTO_LOCK_MS = "auto_lock_ms"
         private const val KEY_CLIPBOARD_SEC = "clipboard_sec"
+        private const val KEY_CLIPBOARD_CLEAR_AT = "clipboard_clear_at"
         private const val KEY_LOCKSCREEN_PRIVATE = "lockscreen_private"
         private const val KEY_LEAD_DAYS = "lead_days"
         private const val KEY_BIO_INVALIDATED = "bio_invalidated_notice"

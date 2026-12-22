@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.KeyStore
 import java.security.KeyStoreException
 import java.security.ProviderException
@@ -132,8 +133,7 @@ class KeystoreBioManager(private val context: Context) {
             fos.write(ct)
             fos.fd.sync()
         }
-        if (wrapFile.exists()) wrapFile.delete()
-        tmp.renameTo(wrapFile)
+        if (!tmp.renameTo(wrapFile)) throw IOException("Could not replace $BIO_WRAP_FILE")
     }
 
     fun authenticateForUnlock(

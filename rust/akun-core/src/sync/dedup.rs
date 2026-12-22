@@ -132,7 +132,55 @@ pub fn apply_sync_operation(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
-    let outcome = match op {
+    // A write that fails halfway must not leave a stub account or a partial record behind.
+    let outcome = session.atomically(|session| {
+        let outcome = apply_write(
+            session,
+            client_id,
+            idempotency_key,
+            op,
+            explicit_record_id,
+            base_revision,
+            params,
+            now_utc_ms,
+            local_offset_minutes,
+        )?;
+        session.conn.execute(
+            "INSERT OR IGNORE INTO sync_idempotency_log (idempotency_key, client_id, applied_at_utc, result_record_id, result_status)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                idempotency_key,
+                client_id,
+                now_utc_ms,
+                outcome.record_id,
+                outcome.status
+            ],
+        )?;
+        Ok(outcome)
+    })?;
+
+    if commit_disk {
+        run_bounded_pruning(&session.conn, now_utc_ms)?;
+        session.persist_vault_atomic()?;
+        session.write_reminder_manifest(local_date_iso, local_offset_minutes, now_utc_ms)?;
+    }
+
+    Ok(outcome)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_write(
+    session: &mut VaultSession,
+    client_id: &str,
+    idempotency_key: &str,
+    op: &str,
+    explicit_record_id: Option<String>,
+    base_revision: Option<i64>,
+    params: &Value,
+    now_utc_ms: i64,
+    local_offset_minutes: i32,
+) -> AkunResult<SyncOpOutcome> {
+    match op {
         "upsert_credential" => sync_credential(
             session,
             client_id,
@@ -142,7 +190,7 @@ pub fn apply_sync_operation(
             params,
             now_utc_ms,
             local_offset_minutes,
-        )?,
+        ),
         "link_esim" => sync_esim(
             session,
             client_id,
@@ -152,7 +200,7 @@ pub fn apply_sync_operation(
             params,
             now_utc_ms,
             local_offset_minutes,
-        )?,
+        ),
         "upsert_subscription" => sync_subscription_or_vpn(
             session,
             client_id,
@@ -162,7 +210,7 @@ pub fn apply_sync_operation(
             params,
             now_utc_ms,
             local_offset_minutes,
-        )?,
+        ),
         "upsert_note" => sync_note(
             session,
             client_id,
@@ -172,34 +220,38 @@ pub fn apply_sync_operation(
             params,
             now_utc_ms,
             local_offset_minutes,
-        )?,
+        ),
         _ => {
-            return Err(AkunError::InvalidRpcRequest(format!(
+            Err(AkunError::InvalidRpcRequest(format!(
                 "Unsupported sync write op '{}'.",
                 op
             )))
         }
-    };
-
-    session.conn.execute(
-        "INSERT OR IGNORE INTO sync_idempotency_log (idempotency_key, client_id, applied_at_utc, result_record_id, result_status)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            idempotency_key,
-            client_id,
-            now_utc_ms,
-            outcome.record_id,
-            outcome.status
-        ],
-    )?;
-
-    if commit_disk {
-        run_bounded_pruning(&session.conn, now_utc_ms)?;
-        session.persist_vault_atomic()?;
-        session.write_reminder_manifest(local_date_iso, local_offset_minutes, now_utc_ms)?;
     }
+}
 
-    Ok(outcome)
+/// Runs every validation rule of a write without touching the vault. Used while locked, so the PC
+/// gets the error right away instead of the user finding a rejected update after unlocking.
+pub fn validate_write(
+    client_id: &str,
+    op: &str,
+    params: &Value,
+    now_utc_ms: i64,
+    local_date_iso: &str,
+    local_offset_minutes: i32,
+) -> AkunResult<()> {
+    let mut scratch = VaultSession::scratch(now_utc_ms)?;
+    apply_sync_operation(
+        &mut scratch,
+        client_id,
+        op,
+        params,
+        now_utc_ms,
+        local_date_iso,
+        local_offset_minutes,
+        false,
+    )
+    .map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -229,14 +281,13 @@ fn sync_credential(
             "upsert_credential requires email_or_username.".into(),
         ));
     }
-    let service_domain = normalize_domain_or_service(
-        p.get("service_domain").and_then(|v| v.as_str()).unwrap_or(""),
-        &service_name,
-        &email,
-    );
+    // Empty when the PC did not send one; the key then follows the service name.
+    let service_domain = opt_nonempty_str(p, "service_domain")
+        .map(|d| normalize_domain_or_service(&d, &service_name, &email))
+        .unwrap_or_default();
     let ckey = credential_canonical_key(&service_domain, &service_name, &email);
 
-    let inc_pw = opt_nonempty_str(p, "password_secret");
+    let inc_pw = opt_secret(p, "password_secret");
     let inc_totp = opt_nonempty_str(p, "totp_secret");
     let inc_rec = opt_nonempty_str(p, "recovery_notes");
     let inc_notes = opt_nonempty_str(p, "notes");
@@ -244,6 +295,7 @@ fn sync_credential(
         .get("tags")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
+    let targeted_by_id = explicit_record_id.is_some();
     let target_id = find_target_by_id_or_key(session, explicit_record_id.as_deref(), Some(&ckey), RecordType::Credential)?;
 
     let Some(existing_id) = target_id else {
@@ -315,15 +367,16 @@ fn sync_credential(
     let eff_totp = inc_totp.clone().or_else(|| local_cred.totp_secret.clone());
     let eff_rec = inc_rec.clone().unwrap_or_else(|| local_cred.recovery_notes.clone());
     let eff_notes = inc_notes.clone().unwrap_or_else(|| detail.notes.clone());
-    let eff_service = if service_name.is_empty() {
-        local_cred.service_name.clone()
+    let eff_service = service_name.clone();
+    let eff_domain = if service_domain.is_empty() {
+        local_cred.service_domain.clone()
     } else {
-        service_name.clone()
+        service_domain.clone()
     };
 
     let incoming_hash = hash_credential(
         &eff_service,
-        &service_domain,
+        &eff_domain,
         &email,
         eff_pw.as_deref(),
         eff_totp.as_deref(),
@@ -345,6 +398,23 @@ fn sync_credential(
     let mut conflicting_fields = Vec::new();
     let mut non_destructive_changes = false;
 
+    // A key match already proves the identity is the same. A record_id does not, so renaming the
+    // account behind it needs a current base_revision like any other overwrite.
+    if targeted_by_id && detail.canonical_key.as_deref() != Some(ckey.as_str()) {
+        for (field, local, incoming) in [
+            ("service_name", local_cred.service_name.as_str(), service_name.as_str()),
+            ("service_domain", local_cred.service_domain.as_str(), service_domain.as_str()),
+            ("email_or_username", local_cred.email_or_username.as_str(), email.as_str()),
+        ] {
+            check_field_diff(
+                field,
+                opt_str(local),
+                opt_str(incoming),
+                &mut conflicting_fields,
+                &mut non_destructive_changes,
+            );
+        }
+    }
     check_field_diff(
         "password_secret",
         local_cred.password_secret.as_deref(),
@@ -394,7 +464,7 @@ fn sync_credential(
             tags: inc_tags.or(Some(detail.tags)),
             match_by_title: false,
             service_name: Some(eff_service),
-            service_domain: Some(service_domain),
+            service_domain: Some(eff_domain),
             email_or_username: Some(email),
             password_secret: eff_pw,
             totp_secret: eff_totp,
@@ -578,8 +648,11 @@ fn sync_esim(
         .clone()
         .or_else(|| local_esim.linked_account_id.clone());
     let eff_act = inc_activated.or(local_esim.activated_at_utc);
-    let eff_exp = inc_exp_utc.or(local_esim.expires_at_utc);
-    let eff_exp_local = inc_exp_local.clone().or_else(|| local_esim.expiry_local_date.clone());
+    let (eff_exp, eff_exp_local) = if inc_exp_local.is_some() {
+        (inc_exp_utc, inc_exp_local.clone())
+    } else {
+        (local_esim.expires_at_utc, local_esim.expiry_local_date.clone())
+    };
     let eff_notes = inc_notes.clone().unwrap_or_else(|| detail.notes.clone());
 
     let inc_hash = hash_esim(
@@ -607,11 +680,16 @@ fn sync_esim(
 
     let mut conflicts = Vec::new();
     let mut merged = false;
+    check_field_diff("phone_number_e164", opt_str(&local_esim.phone_number_e164), Some(&phone), &mut conflicts, &mut merged);
     check_field_diff("carrier_name", opt_str(&local_esim.carrier_name), Some(&carrier), &mut conflicts, &mut merged);
     check_field_diff("iccid", local_esim.iccid.as_deref(), inc_iccid.as_deref(), &mut conflicts, &mut merged);
     check_field_diff("eid", local_esim.eid.as_deref(), inc_eid.as_deref(), &mut conflicts, &mut merged);
     check_field_diff("plan_name", opt_str(&local_esim.plan_name), inc_plan.as_deref(), &mut conflicts, &mut merged);
     check_field_diff("linked_account_id", local_esim.linked_account_id.as_deref(), linked_account_id.as_deref(), &mut conflicts, &mut merged);
+    check_field_diff("expiry_local_date", local_esim.expiry_local_date.as_deref(), inc_exp_local.as_deref(), &mut conflicts, &mut merged);
+    check_field_diff("activated_at_utc", local_esim.activated_at_utc.map(|v| v.to_string()).as_deref(), inc_activated.map(|v| v.to_string()).as_deref(), &mut conflicts, &mut merged);
+    let local_grace = Some(local_esim.grace_days).filter(|v| *v > 0).map(|v| v.to_string());
+    check_field_diff("grace_days", local_grace.as_deref(), inc_grace.map(|v| v.to_string()).as_deref(), &mut conflicts, &mut merged);
     check_field_diff("notes", opt_str(&detail.notes), inc_notes.as_deref(), &mut conflicts, &mut merged);
 
     if base_revision == Some(detail.revision) || conflicts.is_empty() {
@@ -623,7 +701,7 @@ fn sync_esim(
         let req = UpsertRecordRequest {
             record_id: Some(existing_id.clone()),
             record_type: RecordType::Esim,
-            title: Some(carrier.clone()),
+            title: Some(detail.title.clone()),
             notes: Some(eff_notes),
             tags: Some(detail.tags),
             match_by_title: false,
@@ -653,7 +731,7 @@ fn sync_esim(
             config_secret: None,
             linked_account_id: eff_linked.clone(),
             linked_email: None,
-            reminder_enabled: Some(eff_exp.is_some()),
+            reminder_enabled: None,
             lead_days: None,
         };
         let (id, rev) = session.upsert_record_inner(
@@ -763,11 +841,8 @@ fn sync_subscription_or_vpn(
     };
 
     // Match by explicit record_id OR (canonical_key, started_at_utc) so multiple plans coexist!
-    let target_id: Option<String> = if let Some(ref rid) = explicit_record_id {
-        session
-            .conn
-            .query_row("SELECT id FROM records WHERE id = ?1", [rid], |r| r.get(0))
-            .optional()?
+    let target_id: Option<String> = if explicit_record_id.is_some() {
+        find_target_by_id_or_key(session, explicit_record_id.as_deref(), None, rtype)?
     } else if rtype == RecordType::VpnProxy {
         session
             .conn
@@ -792,7 +867,7 @@ fn sync_subscription_or_vpn(
 
     let inc_protocol = opt_nonempty_str(p, "protocol");
     let inc_endpoint = opt_nonempty_str(p, "endpoint_host");
-    let inc_cfg = opt_nonempty_str(p, "config_secret");
+    let inc_cfg = opt_secret(p, "config_secret");
     let inc_notes = opt_nonempty_str(p, "notes");
     let inc_auto_renew = p.get("auto_renew").and_then(|v| v.as_bool());
     let inc_lead_days: Option<Vec<i32>> = p
@@ -862,7 +937,7 @@ fn sync_subscription_or_vpn(
     let eff_notes = inc_notes.clone().unwrap_or_else(|| detail.notes.clone());
 
     let (incoming_hash, conflicts, eff_req) = if rtype == RecordType::VpnProxy {
-        let lv = detail.vpn_proxy.as_ref().unwrap();
+        let lv = detail.vpn_proxy.as_ref().ok_or_else(missing_plan)?;
         let eff_proto = inc_protocol.clone().or_else(|| lv.protocol.clone());
         let eff_ep = inc_endpoint.clone().or_else(|| lv.endpoint_host.clone());
         let eff_cfg = inc_cfg.clone().or_else(|| lv.config_secret.clone());
@@ -881,6 +956,12 @@ fn sync_subscription_or_vpn(
         );
         let mut c = Vec::new();
         let mut m = false;
+        check_field_diff("provider_name", opt_str(&lv.provider_name), Some(&provider), &mut c, &mut m);
+        check_field_diff("started_at_utc", Some(&lv.started_at_utc.to_string()), Some(&started_at_utc.to_string()), &mut c, &mut m);
+        check_field_diff("linked_account_id", lv.linked_account_id.as_deref(), linked_account_id.as_deref(), &mut c, &mut m);
+        if lv.auto_renew && inc_auto_renew == Some(false) {
+            c.push("auto_renew".to_string());
+        }
         check_field_diff("protocol", lv.protocol.as_deref(), inc_protocol.as_deref(), &mut c, &mut m);
         check_field_diff("endpoint_host", lv.endpoint_host.as_deref(), inc_endpoint.as_deref(), &mut c, &mut m);
         check_field_diff("config_secret", lv.config_secret.as_deref(), inc_cfg.as_deref(), &mut c, &mut m);
@@ -890,7 +971,7 @@ fn sync_subscription_or_vpn(
         let req = UpsertRecordRequest {
             record_id: Some(existing_id.clone()),
             record_type: RecordType::VpnProxy,
-            title: Some(provider.clone()),
+            title: Some(detail.title.clone()),
             notes: Some(eff_notes),
             tags: Some(detail.tags),
             match_by_title: false,
@@ -920,12 +1001,12 @@ fn sync_subscription_or_vpn(
             config_secret: eff_cfg,
             linked_account_id: eff_linked,
             linked_email: None,
-            reminder_enabled: Some(true),
+            reminder_enabled: None,
             lead_days: inc_lead_days,
         };
         (h, c, req)
     } else {
-        let ls = detail.subscription.as_ref().unwrap();
+        let ls = detail.subscription.as_ref().ok_or_else(missing_plan)?;
         let eff_linked = linked_account_id.clone().or_else(|| ls.linked_account_id.clone());
         let eff_ar = inc_auto_renew.unwrap_or(ls.auto_renew);
         let h = hash_subscription(
@@ -941,13 +1022,19 @@ fn sync_subscription_or_vpn(
         );
         let mut c = Vec::new();
         let mut m = false;
+        check_field_diff("provider_name", opt_str(&ls.vendor_name), Some(&provider), &mut c, &mut m);
+        check_field_diff("started_at_utc", Some(&ls.started_at_utc.to_string()), Some(&started_at_utc.to_string()), &mut c, &mut m);
+        check_field_diff("linked_account_id", ls.linked_account_id.as_deref(), linked_account_id.as_deref(), &mut c, &mut m);
+        if ls.auto_renew && inc_auto_renew == Some(false) {
+            c.push("auto_renew".to_string());
+        }
         check_field_diff("expiry_local_date", Some(&ls.expiry_local_date), Some(&expiry_local_date), &mut c, &mut m);
         check_field_diff("notes", opt_str(&detail.notes), inc_notes.as_deref(), &mut c, &mut m);
 
         let req = UpsertRecordRequest {
             record_id: Some(existing_id.clone()),
             record_type: RecordType::Subscription,
-            title: Some(provider.clone()),
+            title: Some(detail.title.clone()),
             notes: Some(eff_notes),
             tags: Some(detail.tags),
             match_by_title: false,
@@ -977,7 +1064,7 @@ fn sync_subscription_or_vpn(
             config_secret: None,
             linked_account_id: eff_linked,
             linked_email: None,
-            reminder_enabled: Some(true),
+            reminder_enabled: None,
             lead_days: inc_lead_days,
         };
         (h, c, req)
@@ -1151,6 +1238,7 @@ fn sync_note(
 
     let mut conflicts = Vec::new();
     let mut merged = false;
+    check_field_diff("title", opt_str(&detail.title), Some(&title), &mut conflicts, &mut merged);
     check_field_diff("body", opt_str(&detail.notes), opt_str(&body), &mut conflicts, &mut merged);
 
     if base_revision == Some(detail.revision) || conflicts.is_empty() {
@@ -1239,10 +1327,19 @@ fn find_target_by_id_or_key(
     rtype: RecordType,
 ) -> AkunResult<Option<String>> {
     if let Some(id) = explicit_id {
-        return Ok(session
+        let stored_type: Option<String> = session
             .conn
-            .query_row("SELECT id FROM records WHERE id = ?1", [id], |r| r.get(0))
-            .optional()?);
+            .query_row("SELECT record_type FROM records WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        return match stored_type {
+            Some(t) if t != rtype.as_str() => Err(AkunError::InvalidRpcRequest(format!(
+                "record_id belongs to a {} record, not {}.",
+                t,
+                rtype.as_str()
+            ))),
+            Some(_) => Ok(Some(id.to_string())),
+            None => Ok(None),
+        };
     }
     if let Some(ckey) = canonical_key {
         return Ok(session
@@ -1323,4 +1420,16 @@ fn opt_nonempty_str(v: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
+}
+
+/// Like `opt_nonempty_str`, but keeps surrounding whitespace because it can be part of a secret.
+fn opt_secret(v: &Value, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+fn missing_plan() -> AkunError {
+    AkunError::RecordNotFound("Plan detail missing for matched record.".into())
 }
