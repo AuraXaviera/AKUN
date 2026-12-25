@@ -13,7 +13,9 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import id.pribadi.akun.R
+import id.pribadi.akun.core.rejectedUpdateMessage
 import id.pribadi.akun.core.text
+import id.pribadi.akun.core.userMessage
 import id.pribadi.akun.reminder.ExpiryScheduler
 import id.pribadi.akun.bridge.BridgeController
 import id.pribadi.akun.databinding.FragmentBridgeBinding
@@ -122,7 +124,7 @@ class BridgeFragment : Fragment() {
             if (env.ok && res != null) {
                 val fp = res.text("fingerprint")
                 val uri = res.text("pairing_uri")
-                binding.txtPairingFingerprint.text = "Verification code: $fp"
+                binding.txtPairingFingerprint.text = getString(R.string.pairing_code, fp)
                 binding.txtPairingUri.text = uri
                 binding.pairingCodeBox.visibility = View.VISIBLE
                 binding.btnCopyPairingUri.text = getString(R.string.action_copy)
@@ -130,7 +132,7 @@ class BridgeFragment : Fragment() {
                     AkunHaptics.impact(btn)
                     ClipboardGuard.copySensitive(
                         requireContext(),
-                        "AKUN pairing URI",
+                        getString(R.string.pairing_uri_label),
                         uri,
                         act.repo.prefs.clipboardClearSec
                     )
@@ -164,7 +166,7 @@ class BridgeFragment : Fragment() {
             val rem = BridgeController.secretReadRemainingSec()
             val min = rem / 60L
             val sec = rem % 60L
-            binding.txtSecretReadTtl.text = String.format("Active for %02d:%02d", min, sec)
+            binding.txtSecretReadTtl.text = getString(R.string.secret_read_active, min, sec)
             binding.txtSecretReadTtl.setTextColor(
                 ContextCompat.getColor(requireContext(), R.color.akun_status_warn)
             )
@@ -222,7 +224,7 @@ class BridgeFragment : Fragment() {
             }
             activePeers++
             val cid = p.text("client_id")
-            val label = p.text("label").ifBlank { "Paired PC" }
+            val label = p.text("label").ifBlank { getString(R.string.paired_pc) }
 
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -278,7 +280,7 @@ class BridgeFragment : Fragment() {
                 text = if (peersEnv.ok) {
                     getString(R.string.empty_peers_body)
                 } else {
-                    peersEnv.errorMessage ?: getString(R.string.error_generic_load)
+                    peersEnv.userMessage(ctx, R.string.error_generic_load)
                 }
                 setPadding(padMd, padMd, padMd, padMd)
             }
@@ -308,7 +310,7 @@ class BridgeFragment : Fragment() {
 
             addReviewCard(
                 title = title,
-                detail = "Changed fields: $fieldNames",
+                detail = getString(R.string.changed_fields, fieldNames),
                 firstAction = R.string.action_keep_local to { resolve(conflictId, "keep_local") },
                 secondAction = R.string.action_accept_incoming to { resolve(conflictId, "accept_incoming") }
             )
@@ -320,7 +322,10 @@ class BridgeFragment : Fragment() {
             val rejectId = r.text("reject_id")
             addReviewCard(
                 title = r.text("label"),
-                detail = getString(R.string.rejected_update_detail, r.text("error_message")),
+                detail = getString(
+                    R.string.rejected_update_detail,
+                    rejectedUpdateMessage(ctx, r.text("error_message"))
+                ),
                 firstAction = R.string.action_save_as_note to { resolve(rejectId, "save_rejected_as_note") },
                 secondAction = R.string.action_discard to { resolve(rejectId, "discard_rejected") }
             )
@@ -446,33 +451,35 @@ class BridgeFragment : Fragment() {
         }
     }
 
-    private fun humanizeConflictField(raw: String): String = when (raw.trim().lowercase()) {
-        "title" -> "Title"
-        "notes" -> "Notes"
-        "body" -> "Note body"
-        "recovery_notes" -> "Recovery notes"
-        "eid" -> "EID"
-        "activated_at_utc" -> "Activation date"
-        "started_at_utc" -> "Start date"
-        "grace_days" -> "Grace period"
-        "auto_renew" -> "Auto-renew"
-        "service_name" -> "Service"
-        "service_domain" -> "Website or domain"
-        "email_or_username" -> "Email or username"
-        "password_secret" -> "Password"
-        "totp_secret" -> "TOTP secret"
-        "carrier_name" -> "Carrier"
-        "phone_number_e164" -> "Phone number"
-        "iccid" -> "ICCID"
-        "plan_name" -> "Plan name"
-        "provider_name" -> "Provider"
-        "protocol" -> "Protocol"
-        "endpoint_host" -> "Endpoint"
-        "config_secret" -> "Config or key"
-        "vendor_name" -> "Provider"
-        "expiry_local_date" -> "Expiry date"
-        "plan_duration_months" -> "Duration"
-        "linked_email", "linked_account_id" -> "Linked account"
-        else -> raw.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    private fun humanizeConflictField(raw: String): String {
+        val res = when (raw.trim().lowercase()) {
+            "title" -> R.string.label_title
+            "notes" -> R.string.section_notes
+            "body" -> R.string.label_note_body
+            "recovery_notes" -> R.string.label_recovery_notes
+            "eid" -> R.string.label_eid
+            "activated_at_utc" -> R.string.field_activated_at
+            "started_at_utc" -> R.string.field_started_at
+            "grace_days" -> R.string.field_grace_days
+            "auto_renew" -> R.string.field_auto_renew
+            "service_name" -> R.string.label_service_name
+            "service_domain" -> R.string.label_service_domain
+            "email_or_username" -> R.string.label_email_username
+            "password_secret" -> R.string.label_password
+            "totp_secret" -> R.string.label_totp
+            "carrier_name" -> R.string.label_carrier
+            "phone_number_e164" -> R.string.label_phone_e164
+            "iccid" -> R.string.label_iccid
+            "plan_name" -> R.string.label_plan_name
+            "provider_name", "vendor_name" -> R.string.label_provider
+            "protocol" -> R.string.label_protocol
+            "endpoint_host" -> R.string.label_endpoint
+            "config_secret" -> R.string.label_config_secret
+            "expiry_local_date" -> R.string.label_expiry_date
+            "plan_duration_months" -> R.string.label_duration
+            "linked_email", "linked_account_id" -> R.string.label_linked_email
+            else -> return raw.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
+        return getString(res)
     }
 }

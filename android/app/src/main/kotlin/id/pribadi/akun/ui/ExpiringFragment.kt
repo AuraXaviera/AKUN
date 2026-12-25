@@ -212,9 +212,9 @@ class ExpiringFragment : Fragment() {
 
             holder.txtTitle.text = name
             holder.txtCountdown.text = when {
-                days < 0L -> "${-days}d ago"
-                days == 0L -> "Today"
-                else -> "${days}d left"
+                days < 0L -> ctx.getString(R.string.days_ago, -days)
+                days == 0L -> ctx.getString(R.string.section_today)
+                else -> ctx.getString(R.string.days_left, days)
             }
             holder.txtCountdown.fontFeatureSettings = "tnum"
 
@@ -233,7 +233,11 @@ class ExpiringFragment : Fragment() {
                 }
             }
 
-            val meta = if (linked.isNotBlank()) "$linked, expires $expDate" else "Expires $expDate"
+            val meta = if (linked.isNotBlank()) {
+                ctx.getString(R.string.linked_expires_on, linked, expDate)
+            } else {
+                ctx.getString(R.string.expires_on, expDate)
+            }
             holder.txtMeta.text = meta
 
             // Large-font & narrow-width adaptation (320dp + fontScale = 1.3f zero overflow)

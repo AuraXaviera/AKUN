@@ -10,6 +10,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import id.pribadi.akun.R
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -105,7 +106,7 @@ class KeystoreBioManager(private val context: Context) {
         onError: (String) -> Unit
     ) {
         if (!isStrongBiometricAvailable()) {
-            onError("Strong biometric authentication is not available on this device.")
+            onError(activity.getString(R.string.err_bio_unavailable))
             return
         }
         clearEnrollment()
@@ -115,7 +116,7 @@ class KeystoreBioManager(private val context: Context) {
                 init(Cipher.ENCRYPT_MODE, key)
             }
         } catch (e: Exception) {
-            onError("Could not initialize biometric keystore cipher.")
+            onError(activity.getString(R.string.msg_bio_failed))
             return
         }
         launchPrompt(activity, title, subtitle, negativeText, cipher, onAuthenticated, onError)
@@ -168,7 +169,7 @@ class KeystoreBioManager(private val context: Context) {
             onInvalidated()
             return
         } catch (_: Exception) {
-            onFallbackPassphrase("Could not open biometric key. Enter your master passphrase.")
+            onFallbackPassphrase(activity.getString(R.string.err_bio_key))
             return
         }
 
@@ -183,7 +184,7 @@ class KeystoreBioManager(private val context: Context) {
                     val dek = authedCipher.doFinal(ct)
                     onDekUnwrapped(dek)
                 } catch (_: Exception) {
-                    onFallbackPassphrase("Biometric decryption failed. Enter your master passphrase.")
+                    onFallbackPassphrase(activity.getString(R.string.err_bio_key))
                 }
             },
             onError = { msg -> onFallbackPassphrase(msg) }
@@ -209,7 +210,7 @@ class KeystoreBioManager(private val context: Context) {
                     if (authed != null) {
                         onAuthenticated(authed)
                     } else {
-                        onError("Biometric CryptoObject missing.")
+                        onError(activity.getString(R.string.err_bio_key))
                     }
                 }
 

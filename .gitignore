@@ -22,3 +22,6 @@ Thumbs.db
 *.tmp
 *.akun
 *.bin
+
+# Files prepared for a GitHub release
+/dist/

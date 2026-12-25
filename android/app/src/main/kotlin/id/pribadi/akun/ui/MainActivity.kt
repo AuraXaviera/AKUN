@@ -42,12 +42,15 @@ import id.pribadi.akun.core.AkunEnvelope
 import id.pribadi.akun.core.SecretBuffer
 import id.pribadi.akun.core.VaultRepository
 import id.pribadi.akun.core.text
+import id.pribadi.akun.core.userMessage
 import id.pribadi.akun.databinding.ActivityMainBinding
 import id.pribadi.akun.databinding.SheetRecordDetailBinding
 import id.pribadi.akun.databinding.SheetRecordEditorBinding
 import id.pribadi.akun.reminder.ExpiryScheduler
 import id.pribadi.akun.reminder.NotificationPrivacy
 import id.pribadi.akun.security.ClipboardGuard
+import id.pribadi.akun.security.PasswordGenerator
+import id.pribadi.akun.security.Totp
 import id.pribadi.akun.security.WindowSecurity
 import id.pribadi.akun.ui.components.AkunMotion
 import id.pribadi.akun.ui.components.IosSegmentedControl
@@ -473,7 +476,7 @@ class MainActivity : FragmentActivity() {
                     lock.lockContextBanner.background =
                         ContextCompat.getDrawable(this, R.drawable.bg_button_tinted)
                     lock.txtLockContextBanner.text =
-                        "$pendingSealed PC update${if (pendingSealed == 1) "" else "s"} queued for unlock"
+                        resources.getQuantityString(R.plurals.lock_pending_updates, pendingSealed, pendingSealed)
                     lock.lockContextBanner.visibility = View.VISIBLE
                 }
                 else -> {
@@ -538,7 +541,7 @@ class MainActivity : FragmentActivity() {
             if (env.ok) {
                 AkunHaptics.confirm(binding.lockScreen.btnLockPrimary)
             } else {
-                showLockError(env.errorMessage ?: getString(fallbackError))
+                showLockError(env.userMessage(this@MainActivity, fallbackError))
             }
         }
     }
@@ -815,13 +818,15 @@ class MainActivity : FragmentActivity() {
 
         sheetBinding.badgeDetailCategory.configureForRecordType(rtype)
         sheetBinding.txtDetailTitle.text = title
-        sheetBinding.txtDetailSubtitle.text = when (rtype) {
-            "credential" -> "Credential"
-            "esim" -> "eSIM"
-            "vpn_proxy" -> "VPN or proxy"
-            "subscription" -> "Subscription"
-            else -> "Encrypted note"
-        }
+        sheetBinding.txtDetailSubtitle.setText(
+            when (rtype) {
+                "credential" -> R.string.type_credential
+                "esim" -> R.string.filter_esim
+                "vpn_proxy" -> R.string.type_vpn
+                "subscription" -> R.string.type_subscription
+                else -> R.string.type_note
+            }
+        )
         when (rtype) {
             "credential", "vpn_proxy" -> {
                 sheetBinding.txtDetailSubtitle.background = ContextCompat.getDrawable(this, R.drawable.bg_pill_accent)
@@ -857,6 +862,7 @@ class MainActivity : FragmentActivity() {
                 addSecretRow(fields, recordId, "password_secret", getString(R.string.label_password))
             }
             if (cred.optBoolean("has_totp", false)) {
+                addTotpCodeRow(fields, recordId)
                 addSecretRow(fields, recordId, "totp_secret", getString(R.string.label_totp))
             }
             if (cred.optBoolean("has_recovery_notes", false)) {
@@ -1042,12 +1048,10 @@ class MainActivity : FragmentActivity() {
         container.addView(row)
     }
 
-    private fun addSecretRow(
-        container: LinearLayout,
-        recordId: String,
-        fieldName: String,
-        label: String
-    ) {
+    private class MaskedRow(val label: TextView, val value: TextView, val reveal: Button, val copy: Button)
+
+    /** Adds a row with a masked value and Reveal and Copy buttons that do nothing yet. */
+    private fun addMaskedRow(container: LinearLayout, label: String): MaskedRow {
         if (container.childCount > 0) addHairline(container, resources.getDimensionPixelSize(R.dimen.space_md))
         val pad = resources.getDimensionPixelSize(R.dimen.space_md)
         val padV = resources.getDimensionPixelSize(R.dimen.space_sm)
@@ -1073,51 +1077,109 @@ class MainActivity : FragmentActivity() {
         col.addView(tvVal)
         row.addView(col)
 
-        var hide: (() -> Unit)? = null
         val btnReveal = createCompactActionPill(getString(R.string.action_reveal)).apply {
             (layoutParams as LinearLayout.LayoutParams).marginEnd = gap
-            setOnClickListener {
-                AkunHaptics.impact(it)
-                val hideNow = hide
-                if (hideNow != null) {
-                    visibleSecrets.remove(hideNow)
-                    hideNow()
-                } else {
-                    repo.revealSecret(recordId, fieldName).onSuccess { buf ->
-                        tvVal.text = buf.asCharSequence()
-                        text = getString(R.string.action_hide)
-                        val mask = {
-                            buf.close()
-                            tvVal.text = SECRET_MASK
-                            text = getString(R.string.action_reveal)
-                            hide = null
-                        }
-                        hide = mask
-                        visibleSecrets.add(mask)
-                    }
-                }
-            }
         }
-        val btnCopy = createCompactActionPill(getString(R.string.action_copy)).apply {
-            setOnClickListener {
-                AkunHaptics.impact(it)
-                repo.revealSecret(recordId, fieldName).onSuccess { buf ->
-                    buf.use {
-                        ClipboardGuard.copySensitive(
-                            this@MainActivity,
-                            label,
-                            it.asCharSequence(),
-                            repo.prefs.clipboardClearSec
-                        )
-                    }
-                    text = getString(R.string.state_copied)
-                    mainHandler.postDelayed({ text = getString(R.string.action_copy) }, 2000L)
-                }
-            }
-        }
+        val btnCopy = createCompactActionPill(getString(R.string.action_copy))
         row.addView(btnReveal)
         row.addView(btnCopy)
         container.addView(row)
+        return MaskedRow(tvLabel, tvVal, btnReveal, btnCopy)
+    }
+
+    private fun addSecretRow(
+        container: LinearLayout,
+        recordId: String,
+        fieldName: String,
+        label: String
+    ) {
+        val row = addMaskedRow(container, label)
+        var hide: (() -> Unit)? = null
+        row.reveal.setOnClickListener {
+            AkunHaptics.impact(it)
+            val hideNow = hide
+            if (hideNow != null) {
+                visibleSecrets.remove(hideNow)
+                hideNow()
+            } else {
+                repo.revealSecret(recordId, fieldName).onSuccess { buf ->
+                    row.value.text = buf.asCharSequence()
+                    row.reveal.setText(R.string.action_hide)
+                    val mask = {
+                        buf.close()
+                        row.value.text = SECRET_MASK
+                        row.reveal.setText(R.string.action_reveal)
+                        hide = null
+                    }
+                    hide = mask
+                    visibleSecrets.add(mask)
+                }
+            }
+        }
+        row.copy.setOnClickListener {
+            AkunHaptics.impact(it)
+            repo.revealSecret(recordId, fieldName).onSuccess { buf ->
+                buf.use {
+                    ClipboardGuard.copySensitive(this, label, it.asCharSequence(), repo.prefs.clipboardClearSec)
+                }
+                row.copy.setText(R.string.state_copied)
+                mainHandler.postDelayed({ row.copy.setText(R.string.action_copy) }, 2000L)
+            }
+        }
+    }
+
+    /** Shows the current one-time code instead of the key it is worked out from. */
+    private fun addTotpCodeRow(container: LinearLayout, recordId: String) {
+        val label = getString(R.string.label_totp_code)
+        val row = addMaskedRow(container, label)
+
+        fun loadTotp(): Totp? {
+            val totp = repo.revealSecret(recordId, "totp_secret").getOrNull()
+                ?.use { Totp.parse(it.asCharSequence()) }
+            if (totp == null) row.value.setText(R.string.err_totp_key)
+            return totp
+        }
+
+        var hide: (() -> Unit)? = null
+        row.reveal.setOnClickListener {
+            AkunHaptics.impact(it)
+            val hideNow = hide
+            if (hideNow != null) {
+                visibleSecrets.remove(hideNow)
+                hideNow()
+                return@setOnClickListener
+            }
+            val totp = loadTotp() ?: return@setOnClickListener
+            val tick = object : Runnable {
+                override fun run() {
+                    val now = System.currentTimeMillis()
+                    row.value.text = totp.codeAt(now)
+                    row.label.text = getString(R.string.label_totp_code_left, totp.secondsLeft(now))
+                    mainHandler.postDelayed(this, 1000L - now % 1000L)
+                }
+            }
+            val mask = {
+                mainHandler.removeCallbacks(tick)
+                totp.close()
+                row.value.text = SECRET_MASK
+                row.label.text = label
+                row.reveal.setText(R.string.action_reveal)
+                hide = null
+            }
+            hide = mask
+            visibleSecrets.add(mask)
+            row.reveal.setText(R.string.action_hide)
+            tick.run()
+        }
+        row.copy.setOnClickListener {
+            AkunHaptics.impact(it)
+            loadTotp()?.use { totp ->
+                val code = totp.codeAt(System.currentTimeMillis())
+                ClipboardGuard.copySensitive(this, label, code, repo.prefs.clipboardClearSec)
+                row.copy.setText(R.string.state_copied)
+                mainHandler.postDelayed({ row.copy.setText(R.string.action_copy) }, 2000L)
+            }
+        }
     }
 
     private fun addNavigableLinkRow(
@@ -1257,6 +1319,9 @@ class MainActivity : FragmentActivity() {
                     ed.groupEditorSecret.visibility = View.GONE
                 }
             }
+            val forLogin = if (selectedType == "credential") View.VISIBLE else View.GONE
+            ed.groupEditorGenerator.visibility = forLogin
+            ed.groupEditorTotp.visibility = forLogin
         }
 
         ed.editorTypeSegment.setSegments(
@@ -1297,6 +1362,37 @@ class MainActivity : FragmentActivity() {
             AkunHaptics.selection(it)
             editorSecretVisible = !editorSecretVisible
             applyPasswordVisibility(ed.editEditorSecret, ed.btnToggleEditorSecret, editorSecretVisible, monospace = true)
+        }
+
+        var generatedLength = PasswordGenerator.DEFAULT_LENGTH
+        fun fillGeneratedPassword() {
+            val chars = PasswordGenerator.generate(generatedLength, ed.switchGeneratorSymbols.isChecked)
+            ed.editEditorSecret.setText(chars, 0, chars.size)
+            PasswordGenerator.zero(chars)
+            editorSecretVisible = true
+            applyPasswordVisibility(ed.editEditorSecret, ed.btnToggleEditorSecret, visible = true, monospace = true)
+            ed.groupGeneratorOptions.visibility = View.VISIBLE
+        }
+        ed.switchGeneratorSymbols.setChecked(true, animate = false)
+        ed.switchGeneratorSymbols.setOnCheckedChangeListener { btn, _ ->
+            AkunHaptics.selection(btn)
+            fillGeneratedPassword()
+        }
+        ed.generatorLengthSegment.setSegments(
+            segments = PasswordGenerator.LENGTHS.map { IosSegmentedControl.Segment(it.toString(), it.toString()) },
+            initialKey = generatedLength.toString()
+        )
+        ed.generatorLengthSegment.onSegmentSelected = { key ->
+            generatedLength = key.toInt()
+            fillGeneratedPassword()
+        }
+        AkunMotion.attachPressScale(ed.btnGeneratePassword)
+        ed.btnGeneratePassword.setOnClickListener {
+            AkunHaptics.impact(it)
+            fillGeneratedPassword()
+        }
+        if (existing?.optJSONObject("credential")?.optBoolean("has_totp", false) == true) {
+            ed.editEditorTotp.setHint(R.string.hint_secret_keep_current)
         }
 
         // Prepopulate non-secret fields when editing (NEVER prepopulate password per Apple HIG entering-data.md)
@@ -1356,6 +1452,18 @@ class MainActivity : FragmentActivity() {
                 return@presentSheet
             }
 
+            val totpKey = ed.editEditorTotp.text?.toString()?.trim().orEmpty()
+            if (selectedType == "credential" && totpKey.isNotEmpty()) {
+                val parsed = Totp.parse(totpKey)
+                if (parsed == null) {
+                    AkunHaptics.reject(ed.editEditorTotp)
+                    AkunMotion.shakeReject(ed.groupEditorTotp)
+                    ed.txtEditorError.setText(R.string.err_totp_key)
+                    return@presentSheet
+                }
+                parsed.close()
+            }
+
             // An omitted field stays as it is in the vault and an empty one is cleared.
             fun JSONObject.putLinkedEmailIfChanged() {
                 val linked = ed.editEditorLinkedEmail.text?.toString()?.trim().orEmpty()
@@ -1376,6 +1484,7 @@ class MainActivity : FragmentActivity() {
                         put("service_domain", ed.editEditorDomain.text?.toString()?.trim() ?: "")
                         val secret = ed.editEditorSecret.text?.toString()
                         if (!secret.isNullOrEmpty()) put("password_secret", secret)
+                        if (totpKey.isNotEmpty()) put("totp_secret", totpKey)
                     }
                     "esim" -> {
                         put("carrier_name", primary)
@@ -1419,7 +1528,7 @@ class MainActivity : FragmentActivity() {
                 refreshAllUnlockedTabs()
             } else {
                 AkunHaptics.reject(binding.btnSheetPrimary)
-                ed.txtEditorError.text = res.errorMessage ?: getString(R.string.err_editor_save_failed)
+                ed.txtEditorError.text = res.userMessage(this, R.string.err_editor_save_failed)
             }
         }
     }

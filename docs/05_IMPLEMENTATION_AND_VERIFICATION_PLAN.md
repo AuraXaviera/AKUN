@@ -289,7 +289,7 @@ All footprint gates are measured on the **release** `arm64-v8a` build (`R8` full
 | Suite | Command | Covers |
 | :--- | :--- | :--- |
 | Rust core, FFI, PC client | `cargo test --workspace` in `rust/` | `UT-*`, `FFI-*`, and one regression test per defect from the 2026-12 audit (`regression_tests.rs`) |
-| Android JVM (Robolectric, fake native core) | `gradlew :app:testDebugUnitTest` in `android/` | Hallmark checks, auto-lock, rotation, clipboard, editor payloads, notification privacy |
+| Android JVM (Robolectric, fake native core) | `gradlew :app:testDebugUnitTest` in `android/` | Hallmark checks, auto-lock, rotation, clipboard, editor payloads, notification privacy, one-time codes (RFC 6238 vectors), password generator, autofill field detection and picker, Indonesian texts |
 | Static gates | `gradlew :app:verifyHallmarkTokens` | `HMK-STATIC-01`, forbidden dependencies |
 
-There is no `androidTest` suite yet. `AND-SEC-*` biometric flows, StrongBox, OEM background limits, and the footprint gates on `arm64-v8a` hardware need a manual run on a device before a release.
+There is no `androidTest` suite yet. Autofill inside real browsers and apps, `AND-SEC-*` biometric flows, StrongBox, OEM background limits, and the footprint gates on `arm64-v8a` hardware need a manual run on a device before a release.
