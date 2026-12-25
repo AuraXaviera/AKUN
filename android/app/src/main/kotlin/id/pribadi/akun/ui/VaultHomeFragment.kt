@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import id.pribadi.akun.R
 import id.pribadi.akun.core.text
+import id.pribadi.akun.core.userMessage
 import id.pribadi.akun.databinding.FragmentVaultHomeBinding
 import id.pribadi.akun.ui.components.AkunMotion
 import id.pribadi.akun.ui.components.GroupedListHelper
@@ -139,7 +140,7 @@ class VaultHomeFragment : Fragment() {
             query = currentQuery.ifBlank { null }
         )
         if (!env.ok || env.data == null) {
-            binding.txtVaultErrorBody.text = env.errorMessage ?: getString(R.string.error_generic_load)
+            binding.txtVaultErrorBody.text = env.userMessage(act, R.string.error_generic_load)
             showState(loading = false, empty = false, error = true, full = false)
             return
         }
@@ -185,9 +186,9 @@ class VaultHomeFragment : Fragment() {
                     iconRes = R.drawable.ic_alert
                 )
                 binding.txtExpiringStrip.text = when {
-                    d < 0L -> "$name expired ${-d}d ago"
-                    d == 0L -> "$name expires today"
-                    else -> "$name expires in ${d}d"
+                    d < 0L -> getString(R.string.strip_expired, name, -d)
+                    d == 0L -> getString(R.string.strip_expires_today, name)
+                    else -> getString(R.string.strip_expires_in, name, d)
                 }
                 binding.expiringStrip.visibility = View.VISIBLE
             } else {
@@ -233,7 +234,14 @@ class VaultHomeFragment : Fragment() {
             val id = obj.text("id")
             val rtype = obj.text("record_type")
             val title = obj.text("title")
-            val subtitle = obj.text("subtitle")
+            // The core words this line in English, so rows with a linked account are worded here.
+            val linkedEmail = obj.text("linked_account_email")
+            val subtitle = when {
+                rtype in LINKABLE_TYPES && linkedEmail.isNotBlank() ->
+                    ctx.getString(R.string.subtitle_linked, linkedEmail)
+                rtype == "vpn_proxy" || rtype == "subscription" -> ctx.getString(R.string.subtitle_unlinked)
+                else -> obj.text("subtitle")
+            }
             val phone = obj.text("phone_number_e164")
             val expiryLocal = obj.text("expiry_local_date")
 
@@ -262,9 +270,9 @@ class VaultHomeFragment : Fragment() {
                 }
                 if (days != null) {
                     trailingText = when {
-                        days < 0L -> "${-days}d ago"
-                        days == 0L -> "Today"
-                        else -> "${days}d left"
+                        days < 0L -> ctx.getString(R.string.days_ago, -days)
+                        days == 0L -> ctx.getString(R.string.section_today)
+                        else -> ctx.getString(R.string.days_left, days)
                     }
                     when {
                         days <= 1L -> {
@@ -317,6 +325,10 @@ class VaultHomeFragment : Fragment() {
                 AkunHaptics.selection(it)
                 onClick(id)
             }
+        }
+
+        private companion object {
+            val LINKABLE_TYPES = setOf("esim", "vpn_proxy", "subscription")
         }
 
         class Holder(v: View) : RecyclerView.ViewHolder(v) {

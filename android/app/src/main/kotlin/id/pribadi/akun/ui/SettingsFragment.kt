@@ -1,7 +1,9 @@
 package id.pribadi.akun.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -9,6 +11,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.autofill.AutofillManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,6 +20,7 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import id.pribadi.akun.R
 import id.pribadi.akun.core.SecretBuffer
+import id.pribadi.akun.core.userMessage
 import id.pribadi.akun.databinding.FragmentSettingsBinding
 import id.pribadi.akun.databinding.SheetChangePassphraseBinding
 import id.pribadi.akun.databinding.SheetSettingsPickerBinding
@@ -36,24 +40,24 @@ class SettingsFragment : Fragment() {
     private val binding get() = _binding!!
     private var suppressCallbacks = false
 
-    private val autoLockChoices = listOf(
-        0L to "Immediate",
-        30_000L to "30s",
-        120_000L to "2m",
-        300_000L to "5m"
-    )
-    private val clipboardChoices = listOf(
-        15 to "15s",
-        30 to "30s",
-        60 to "60s",
-        0 to "Off"
-    )
-    private val leadDaysChoices = listOf(
-        "30,7,3,1,0" to "30, 7, 3, 1, 0 days",
-        "7,3,1,0" to "7, 3, 1, 0 days",
-        "3,1,0" to "3, 1, 0 days",
-        "1,0" to "1, 0 days"
-    )
+    private val autoLockChoices
+        get() = listOf(0L, 30_000L, 120_000L, 300_000L).map { it to autoLockLabel(it) }
+    private val clipboardChoices
+        get() = listOf(15, 30, 60, 0).map { it to clipboardLabel(it) }
+    private val leadDaysChoices
+        get() = listOf("30,7,3,1,0", "7,3,1,0", "3,1,0", "1,0").map { it to leadDaysLabel(it) }
+
+    private fun autoLockLabel(ms: Long): String = when {
+        ms <= 0L -> getString(R.string.time_immediate)
+        ms < 60_000L -> getString(R.string.time_seconds, (ms / 1000L).toInt())
+        else -> getString(R.string.time_minutes, (ms / 60_000L).toInt())
+    }
+
+    private fun clipboardLabel(sec: Int): String =
+        if (sec <= 0) getString(R.string.state_off) else getString(R.string.time_seconds, sec)
+
+    private fun leadDaysLabel(csv: String): String =
+        getString(R.string.lead_days, csv.split(',').joinToString(", ") { it.trim() })
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -110,8 +114,8 @@ class SettingsFragment : Fragment() {
                                 getString(if (saved.isSuccess) R.string.msg_bio_enabled else R.string.msg_bio_failed)
                             )
                             refreshData()
-                        }.onFailure { err ->
-                            showStatus(err.message ?: getString(R.string.msg_bio_failed))
+                        }.onFailure {
+                            showStatus(getString(R.string.msg_bio_failed))
                             refreshData()
                         }
                     },
@@ -145,6 +149,11 @@ class SettingsFragment : Fragment() {
                 prefs.clipboardClearSec = chosen
                 refreshData()
             }
+        }
+
+        binding.rowAutofill.setOnClickListener {
+            AkunHaptics.selection(it)
+            openAutofillSettings()
         }
 
         binding.rowLeadDays.setOnClickListener {
@@ -207,16 +216,41 @@ class SettingsFragment : Fragment() {
         val prefs = act.repo.prefs
         suppressCallbacks = true
         binding.txtAutoLockValue.text =
-            autoLockChoices.firstOrNull { it.first == prefs.autoLockTimeoutMs }?.second ?: "2m"
+            autoLockLabel(prefs.autoLockTimeoutMs)
         binding.switchBiometric.isEnabled = act.repo.bioManager.isStrongBiometricAvailable()
         binding.switchBiometric.setChecked(act.repo.bioManager.hasEnrolledWrap(), animate = false)
         binding.switchFlagSecure.setChecked(prefs.flagSecureEnabled, animate = false)
         binding.txtClipboardValue.text =
-            clipboardChoices.firstOrNull { it.first == prefs.clipboardClearSec }?.second ?: "30s"
+            clipboardLabel(prefs.clipboardClearSec)
         binding.txtLeadDaysValue.text =
-            leadDaysChoices.firstOrNull { it.first == prefs.leadDaysCsv }?.second ?: "${prefs.leadDaysCsv} days"
+            leadDaysLabel(prefs.leadDaysCsv)
+        binding.txtAutofillValue.setText(if (isAutofillOn()) R.string.state_on else R.string.state_off)
         binding.switchLockscreenPrivate.setChecked(prefs.lockscreenPrivate, animate = false)
         suppressCallbacks = false
+    }
+
+    private fun autofillManager(): AutofillManager? =
+        requireContext().getSystemService(AutofillManager::class.java)?.takeIf { it.isAutofillSupported }
+
+    private fun isAutofillOn(): Boolean = autofillManager()?.hasEnabledAutofillServices() == true
+
+    /** Android itself asks the user to confirm the choice. */
+    private fun openAutofillSettings() {
+        if (isAutofillOn()) {
+            showStatus(getString(R.string.msg_autofill_on))
+            return
+        }
+        try {
+            if (autofillManager() == null) throw ActivityNotFoundException()
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,
+                    Uri.parse("package:${requireContext().packageName}")
+                )
+            )
+        } catch (_: ActivityNotFoundException) {
+            showStatus(getString(R.string.msg_autofill_unavailable))
+        }
     }
 
     private fun <T> showOptionPickerSheet(
@@ -374,7 +408,7 @@ class SettingsFragment : Fragment() {
                     AkunHaptics.reject(save)
                     AkunMotion.shakeReject(sheet.root)
                     sheet.txtChangePassError.text =
-                        env.errorMessage ?: act.getString(R.string.msg_passphrase_update_failed)
+                        env.userMessage(act, R.string.msg_passphrase_update_failed)
                 }
             }
         }
@@ -387,7 +421,7 @@ class SettingsFragment : Fragment() {
 
         sheet.btnConfirmWipe.setOnClickListener {
             val typed = sheet.editWipeConfirm.text?.toString()?.trim() ?: ""
-            if (typed == "WIPE") {
+            if (typed == getString(R.string.wipe_word)) {
                 AkunHaptics.impact(it)
                 act.wipeVaultAndRelock()
             } else {

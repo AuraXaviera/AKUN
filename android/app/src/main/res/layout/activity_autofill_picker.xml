@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/akun_paper"
+    android:filterTouchesWhenObscured="true"
+    android:importantForAutofill="noExcludeDescendants"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_md"
+        android:paddingTop="@dimen/space_xs"
+        android:paddingEnd="@dimen/space_2xs">
+
+        <TextView
+            style="@style/Akun.Text.ScreenTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:text="@string/autofill_title" />
+
+        <Button
+            android:id="@+id/btnPickerCancel"
+            style="@style/Akun.Button.TextAction"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/touch_target_min"
+            android:text="@string/action_cancel" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtPickerTarget"
+        style="@style/Akun.Text.BodyEmphasized"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md" />
+
+    <TextView
+        android:id="@+id/txtPickerNote"
+        style="@style/Akun.Text.Subhead"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_2xs"
+        android:paddingStart="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md"
+        android:visibility="gone" />
+
+    <!-- Shown while the vault is locked -->
+    <LinearLayout
+        android:id="@+id/pickerLockGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/space_md"
+        android:visibility="gone">
+
+        <TextView
+            style="@style/Akun.Text.Meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:labelFor="@+id/editPickerPassphrase"
+            android:text="@string/label_master_passphrase" />
+
+        <EditText
+            android:id="@+id/editPickerPassphrase"
+            style="@style/Akun.Input"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/input_height"
+            android:layout_marginTop="@dimen/space_xs"
+            android:hint="@string/hint_enter_passphrase"
+            android:imeOptions="actionDone"
+            android:inputType="textPassword"
+            android:maxLines="1"
+            android:saveEnabled="false" />
+
+        <TextView
+            android:id="@+id/txtPickerError"
+            style="@style/Akun.Text.Meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_xs"
+            android:accessibilityLiveRegion="polite"
+            android:minHeight="@dimen/error_slot_min_height"
+            android:textColor="@color/akun_status_urgent" />
+
+        <Button
+            android:id="@+id/btnPickerUnlock"
+            style="@style/Akun.Button.Primary"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/primary_cta_height"
+            android:layout_marginTop="@dimen/space_xs"
+            android:text="@string/action_unlock" />
+
+        <Button
+            android:id="@+id/btnPickerBiometrics"
+            style="@style/Akun.Button.Tinted"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/touch_target_min"
+            android:layout_marginTop="@dimen/space_sm"
+            android:text="@string/action_use_biometrics"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Shown once the vault is open -->
+    <LinearLayout
+        android:id="@+id/pickerListGroup"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="@dimen/space_md"
+        android:visibility="gone">
+
+        <EditText
+            android:id="@+id/editPickerSearch"
+            style="@style/Akun.Input"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/input_height"
+            android:hint="@string/hint_search_vault"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:saveEnabled="false" />
+
+        <TextView
+            android:id="@+id/txtPickerEmpty"
+            style="@style/Akun.Text.Subhead"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_md"
+            android:text="@string/autofill_empty"
+            android:visibility="gone" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerPicker"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="@dimen/space_sm"
+            android:clipToPadding="false" />
+    </LinearLayout>
+</LinearLayout>

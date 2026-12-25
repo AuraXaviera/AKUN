@@ -283,6 +283,101 @@
                 android:scaleType="center"
                 android:src="@drawable/ic_eye" />
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/groupEditorGenerator"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <Button
+                android:id="@+id/btnGeneratePassword"
+                style="@style/Akun.Button.TextAction"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/touch_target_min"
+                android:text="@string/action_generate_password" />
+
+            <LinearLayout
+                android:id="@+id/groupGeneratorOptions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_sheet_group_container"
+                android:orientation="vertical"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_2xs"
+                android:visibility="gone">
+
+                <TextView
+                    style="@style/Akun.Text.Meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/label_password_length" />
+
+                <id.pribadi.akun.ui.components.IosSegmentedControl
+                    android:id="@+id/generatorLengthSegment"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_2xs"
+                    app:elevatedSurface="true"
+                    app:scrollable="false" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:minHeight="@dimen/touch_target_min"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        style="@style/Akun.Text.Body"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/label_password_symbols" />
+
+                    <id.pribadi.akun.ui.components.IosSwitchView
+                        android:id="@+id/switchGeneratorSymbols"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:contentDescription="@string/label_password_symbols" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Two-factor key for logins (NEVER prepopulated) -->
+    <LinearLayout
+        android:id="@+id/groupEditorTotp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_md"
+        android:orientation="vertical">
+
+        <TextView
+            style="@style/Akun.Text.GroupHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:labelFor="@+id/editEditorTotp"
+            android:text="@string/label_totp_key" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_sheet_group_container"
+            android:orientation="vertical">
+
+            <EditText
+                android:id="@+id/editEditorTotp"
+                style="@style/Akun.Input.GroupedRow"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/input_height"
+                android:fontFamily="monospace"
+                android:hint="@string/hint_totp_key"
+                android:inputType="textPassword"
+                android:maxLines="1" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Group 4: Notes Card -->

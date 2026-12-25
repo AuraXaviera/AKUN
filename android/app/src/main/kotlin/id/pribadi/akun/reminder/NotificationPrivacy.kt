@@ -72,7 +72,7 @@ object NotificationPrivacy {
         val body = if (itemCount <= 1) {
             context.getString(R.string.notif_reminder_single)
         } else {
-            "$itemCount tracked subscriptions require attention"
+            context.getString(R.string.notif_reminder_many, itemCount)
         }
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {

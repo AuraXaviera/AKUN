@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AKUN</string>
+    <string name="app_name" translatable="false">AKUN</string>
     <string name="subtitle_local_vault">Local encrypted vault</string>
     <string name="footer_local_encrypted">Stored encrypted on this device</string>
 
@@ -152,7 +152,7 @@
     <string name="bridge_status_off">Bridge is off</string>
     <string name="bridge_status_listening">Listening over USB</string>
     <string name="bridge_secret_read_off">Off by default, resets on lock</string>
-    <string name="bridge_adb_hint">adb forward tcp:18492 localabstract:akun_bridge_v1</string>
+    <string name="bridge_adb_hint" translatable="false">adb forward tcp:18492 localabstract:akun_bridge_v1</string>
     <string name="action_pair_pc">Pair PC</string>
     <string name="action_revoke">Revoke</string>
     <string name="action_stop_bridge">Stop bridge</string>
@@ -206,4 +206,86 @@
     <string name="notif_reminder_hidden">Open AKUN to review</string>
     <string name="notif_bridge_title">PC bridge listening on ADB</string>
     <string name="notif_bridge_body">Tap to manage paired clients or stop</string>
+    <!-- Password generator -->
+    <string name="action_generate_password">Generate password</string>
+    <string name="label_password_length">Length</string>
+    <string name="label_password_symbols">Include symbols</string>
+
+    <!-- One-time codes -->
+    <string name="label_totp_code">One-time code</string>
+    <string name="label_totp_code_left">One-time code, %1$ds left</string>
+    <string name="label_totp_key">Two-factor key (TOTP)</string>
+    <string name="hint_totp_key">Key or otpauth address</string>
+    <string name="err_totp_key">This two-factor key is not valid. Copy it again from the website.</string>
+
+    <!-- Autofill -->
+    <string name="autofill_entry">Fill from AKUN</string>
+    <string name="autofill_title">Fill login</string>
+    <string name="autofill_target_app">App: %1$s</string>
+    <string name="autofill_note_match">These logins are saved for this website.</string>
+    <string name="autofill_note_no_match">No login is saved for this website. Search below, and check the address before you fill.</string>
+    <string name="autofill_note_app">AKUN cannot confirm who made this app. Choose the login yourself.</string>
+    <string name="autofill_note_insecure">AKUN cannot confirm that this page is secure. Check the address before you fill.</string>
+    <string name="autofill_note_no_vault">Open AKUN and create a vault first.</string>
+    <string name="autofill_empty">No logins to show.</string>
+    <string name="autofill_badge_match">Match</string>
+    <string name="autofill_confirm_title">Fill this login?</string>
+    <string name="autofill_confirm_body">\"%1$s\" is not saved for %2$s. Fill it only if you trust this page or app.</string>
+    <string name="autofill_action_fill">Fill</string>
+    <string name="setting_autofill">Autofill in other apps</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+    <string name="msg_autofill_unavailable">Autofill is not available on this device.</string>
+    <string name="msg_autofill_on">Autofill is on. To turn it off, choose another service in the system settings.</string>
+
+    <!-- Text built from values -->
+    <plurals name="lock_pending_updates">
+        <item quantity="one">%1$d PC update queued for unlock</item>
+        <item quantity="other">%1$d PC updates queued for unlock</item>
+    </plurals>
+    <string name="type_credential">Credential</string>
+    <string name="type_vpn">VPN or proxy</string>
+    <string name="type_subscription">Subscription</string>
+    <string name="type_note">Encrypted note</string>
+    <string name="subtitle_linked">Linked: %1$s</string>
+    <string name="subtitle_unlinked">Unlinked plan</string>
+    <string name="days_ago">%1$dd ago</string>
+    <string name="days_left">%1$dd left</string>
+    <string name="strip_expired">%1$s expired %2$dd ago</string>
+    <string name="strip_expires_today">%1$s expires today</string>
+    <string name="strip_expires_in">%1$s expires in %2$dd</string>
+    <string name="expires_on">Expires %1$s</string>
+    <string name="linked_expires_on">%1$s, expires %2$s</string>
+    <string name="lead_days">%1$s days</string>
+    <string name="time_immediate">Immediate</string>
+    <string name="time_seconds">%1$ds</string>
+    <string name="time_minutes">%1$dm</string>
+    <string name="notif_reminder_many">%1$d tracked subscriptions require attention</string>
+    <string name="wipe_word">WIPE</string>
+    <string name="pairing_code">Verification code: %1$s</string>
+    <string name="pairing_uri_label">AKUN pairing address</string>
+    <string name="secret_read_active">Active for %1$02d:%2$02d</string>
+    <string name="paired_pc">Paired PC</string>
+    <string name="changed_fields">Changed fields: %1$s</string>
+    <string name="field_activated_at">Activation date</string>
+    <string name="field_started_at">Start date</string>
+    <string name="field_grace_days">Grace period</string>
+    <string name="field_auto_renew">Auto-renew</string>
+
+    <!-- Problems reported by the vault core and the keystore -->
+    <string name="err_core_duplicate">This account is already saved as \"%1$s\". Edit that record instead.</string>
+    <string name="err_core_constraint">This record conflicts with one that is already saved.</string>
+    <string name="err_core_corrupt">The vault file is damaged or is not an AKUN vault.</string>
+    <string name="err_core_version">This vault was made by a newer version of AKUN. Update the app first.</string>
+    <string name="err_core_exists">A vault already exists on this device. Wipe it before restoring a backup.</string>
+    <string name="err_core_missing">The vault file was not found.</string>
+    <string name="err_core_locked">The vault is locked. Unlock it and try again.</string>
+    <string name="err_core_not_found">The record was not found.</string>
+    <string name="err_core_storage">Could not write to storage. Check the free space and try again.</string>
+    <string name="err_core_phone">Write the phone number with its country code, for example +628515550199.</string>
+    <string name="err_core_date">Write the date as YYYY-MM-DD, for example 2027-01-31.</string>
+    <string name="err_core_email">Enter an email or username.</string>
+    <string name="err_core_keystore">Could not open the paired PC list. Try again.</string>
+    <string name="err_bio_unavailable">Strong biometric unlock is not available on this device.</string>
+    <string name="err_bio_key">Could not open the biometric key. Enter your master passphrase.</string>
 </resources>

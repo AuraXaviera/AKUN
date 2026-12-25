@@ -37,6 +37,19 @@ cd ../rust; cargo build -p akun-mcp --release
 
 **Passphrase.** New passphrases need at least 10 characters. There is no recovery if it is forgotten.
 
+**Autofill.** `AkunAutofillService` only recognises login fields and offers one "Fill from AKUN" entry; it never reads the vault. `AutofillPickerActivity` unlocks the vault and returns the one login the user picks.
+
+- A website counts as known only when the request comes from a listed browser (`SiteMatcher.BROWSERS`) on an HTTPS page. A saved domain matches itself and its subdomains. Android 8 does not report HTTPS, so nothing is matched there.
+- Any other app could claim to show any website. Its login is never matched, and the user must confirm the choice. AKUN has no internet access, so it cannot check Digital Asset Links.
+- Browsers are recognised by package name, not by signing certificate.
+- Saving new logins from other apps is not supported. Chrome needs "Autofill using another service" turned on in its own settings.
+
+**One-time codes.** `Totp` implements RFC 6238 in Kotlin (SHA-1, SHA-256, SHA-512; 6 to 8 digits) for Base32 keys and `otpauth://totp/` addresses. The code depends on the phone's clock.
+
+**Languages.** English is in `res/values`, Indonesian in `res/values-in`. The Rust core reports errors in English, and `core/UserMessages.kt` words the ones a user can act on.
+
+**Checks and releases.** GitHub Actions (`.github/workflows/ci.yml`) runs the Rust tests, Android tests, and lint, and keeps `akun-mcp.exe` as a build artifact. APKs are signed on the owner's PC only: run `scripts/verify-all.ps1`, then `scripts/package-release.ps1`, and attach the files in `dist/<version>/` to the release.
+
 **PC client.** Pair with `akun-mcp pair "<uri>"`. `akun-mcp sync-csv <file>` imports browser and Bitwarden exports. Update the app and `akun-mcp` together, because bridge traffic is encrypted since envelope v2.
 
 ---

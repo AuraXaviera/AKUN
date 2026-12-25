@@ -32,6 +32,9 @@ class ShadowAkunNative {
         fun nativeInitEnv(dir: String) = reply("initEnv")
 
         @JvmStatic @Implementation
+        fun nativeVaultExists(dir: String) = true
+
+        @JvmStatic @Implementation
         fun nativeUnlockWithPassphrase(dir: String, pass: ByteArray, now: Long, offset: Int) = reply("unlock")
 
         @JvmStatic @Implementation

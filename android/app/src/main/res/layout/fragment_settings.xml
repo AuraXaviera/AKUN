@@ -210,6 +210,57 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_chevron_right" />
             </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/hairline"
+                android:layout_marginStart="56dp"
+                android:background="@color/akun_rule_subtle" />
+
+            <!-- Autofill -->
+            <LinearLayout
+                android:id="@+id/rowAutofill"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_selectable"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="54dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_md"
+                android:paddingTop="@dimen/space_sm"
+                android:paddingEnd="@dimen/space_sm"
+                android:paddingBottom="@dimen/space_sm">
+
+                <id.pribadi.akun.ui.components.SquircleIconBadgeView
+                    android:layout_width="@dimen/badge_size_sm"
+                    android:layout_height="@dimen/badge_size_sm"
+                    app:badgeIcon="@drawable/ic_key_change"
+                    app:badgeTone="accent" />
+
+                <TextView
+                    style="@style/Akun.Text.Body"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:layout_weight="1"
+                    android:text="@string/setting_autofill" />
+
+                <TextView
+                    android:id="@+id/txtAutofillValue"
+                    style="@style/Akun.Text.TabularMeta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_xs" />
+
+                <ImageView
+                    android:layout_width="@dimen/icon_size_sm"
+                    android:layout_height="@dimen/icon_size_sm"
+                    android:layout_marginStart="@dimen/space_xs"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Section 2: Reminders -->

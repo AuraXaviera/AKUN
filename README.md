@@ -26,8 +26,9 @@ Passwords, eSIMs, VPN plans, subscriptions and notes, with reminders before anyt
 
 | Device | File | Download |
 | :--- | :--- | :--- |
-| 📱 **Android phone** | `arm64-v8a`, 2.8 MB | [**Download APK**](https://github.com/AuraXaviera/AKUN/releases/download/v0.1.0/AKUN-0.1.0-arm64-v8a.apk) |
-| 🖥️ **Emulator** | `x86_64`, 3.1 MB | [Download APK](https://github.com/AuraXaviera/AKUN/releases/download/v0.1.0/AKUN-0.1.0-x86_64.apk) |
+| 📱 **Android phone** | `arm64-v8a`, 2.8 MB | [**Download APK**](https://github.com/AuraXaviera/AKUN/releases/download/v0.2.0/AKUN-0.2.0-arm64-v8a.apk) |
+| 🖥️ **Emulator** | `x86_64`, 3.1 MB | [Download APK](https://github.com/AuraXaviera/AKUN/releases/download/v0.2.0/AKUN-0.2.0-x86_64.apk) |
+| 💻 **Windows PC** | Optional [PC tool](#pc-tool), 0.2 MB | [Download ZIP](https://github.com/AuraXaviera/AKUN/releases/download/v0.2.0/akun-mcp-0.2.0-windows-x64.zip) |
 
 Open the file on your phone, allow the install when Android asks, then choose a passphrase of at least 10 characters.
 
@@ -35,7 +36,7 @@ Open the file on your phone, allow the install when Android asks, then choose a 
 > **A forgotten passphrase cannot be recovered.** Export a backup from Settings and keep it somewhere safe.
 
 > [!NOTE]
-> Version 0.1.0 is an early release. Fingerprint unlock and background reminders still need testing on real phones, so keep a second copy of anything important.
+> Version 0.2.0 is an early release. Fingerprint unlock, background reminders and autofill still need testing on real phones, so keep a second copy of anything important.
 
 ---
 
@@ -53,9 +54,12 @@ Open the file on your phone, allow the install when Android asks, then choose a 
 ## Features
 
 - **One list for everything.** Search and filter logins, eSIMs, VPN plans, subscriptions and notes.
+- **Strong passwords.** Generate a random password while you add a login.
+- **One-time codes.** Save a two-factor key and AKUN shows the 6-digit code, without the internet.
+- **Autofill.** Fill logins in browsers and other apps, after you pick the record.
 - **Linked records.** Open an email account and see which eSIM or VPN depends on it.
 - **Reminders that respect your privacy.** They keep working while the vault is locked, and do not reveal which service is about to expire.
-- **Light and dark themes.** The app follows your phone.
+- **Light and dark themes, English and Indonesian.** The app follows your phone.
 - **Import from your PC.** Bring in browser and Bitwarden exports over USB.
 
 ---
@@ -70,6 +74,7 @@ Open the file on your phone, allow the install when Android asks, then choose a 
 | **Open data** | The decrypted database exists only in memory |
 | **Screen** | Screenshots are blocked unless you allow them |
 | **Leaving the app** | Locks after 2 minutes in the background by default |
+| **Autofill** | Off until you turn it on. Only known browsers on HTTPS pages get matches; for anything else you confirm the login first |
 | **Copied passwords** | Cleared from the clipboard after 30 seconds by default |
 
 ---
@@ -83,7 +88,7 @@ An optional command-line tool talks to the phone over USB. It can import passwor
 
 <br>
 
-Build it with `cargo build -p akun-mcp --release` inside `rust/`. Turn on USB debugging, connect the phone, turn on the bridge in AKUN, then run:
+Download the ZIP for Windows from the [releases page](https://github.com/AuraXaviera/AKUN/releases) and unpack it, or build it with `cargo build -p akun-mcp --release` inside `rust/`. The program is not code-signed, so Windows may warn about it. Turn on USB debugging, connect the phone, turn on the bridge in AKUN, then run:
 
 ```powershell
 adb forward tcp:18492 localabstract:akun_bridge_v1
